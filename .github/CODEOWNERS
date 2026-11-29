@@ -1,0 +1,45 @@
+# 代码归属
+#
+# 语法：路径模式 + 一个或多个 @用户名 或邮箱
+# 规则按最后匹配优先，因此特例要写在通配规则之后。
+# 匹配到的所有者会在 PR 上被自动请求评审。
+
+# 默认：所有改动由维护者审阅
+*                               @sufan721
+
+# 构建与依赖：任何改动都会影响所有人的编译
+/build.gradle                   @sufan721
+/settings.gradle                @sufan721
+/gradle.properties              @sufan721
+/gradle/                        @sufan721
+/gradlew                        @sufan721
+/gradlew.bat                    @sufan721
+/app/build.gradle               @sufan721
+/app/proguard-rules.pro         @sufan721
+/.gitmodules                    @sufan721
+
+# 三方二进制：授权与体积敏感，必须人工确认来源
+/app/libs/                      @sufan721
+
+# 数据库结构：改动需同步 litepal.xml 版本号，否则老用户升级会崩
+/app/src/main/assets/litepal.xml @sufan721
+/app/src/main/java/com/lqr/wechat/db/   @sufan721
+
+# 网络层：BASE_URL 与 Cookie 策略都在这里
+/app/src/main/java/com/lqr/wechat/api/  @sufan721
+
+# MVP 基类：所有页面都继承，改动影响全局
+/app/src/main/java/com/lqr/wechat/ui/base/  @sufan721
+
+# 文档与协作配置
+/docs/                          @sufan721
+/.github/                       @sufan721
+/README.md                      @sufan721
+/README.zh-CN.md                @sufan721
+/SECURITY.md                    @sufan721
+/CONTRIBUTING.md                @sufan721
+/CODE_OF_CONDUCT.md             @sufan721
+
+# CI 与依赖自动化
+/.github/workflows/             @sufan721
+/.github/dependabot.yml         @sufan721
