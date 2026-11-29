@@ -44,6 +44,11 @@ Everything under [`docs/`](docs/) is written against the actual code — class n
 | [docs/SCREEN_ADAPTATION.md](docs/SCREEN_ADAPTATION.md) | Density buckets, `dp`/`px` usage, conversion table, test matrix |
 | [docs/I18N.md](docs/I18N.md) | Current state (Chinese only) and what it takes to add English |
 | [docs/THIRD_PARTY.md](docs/THIRD_PARTY.md) | Every bundled jar/so, its origin and license |
+| [docs/NETWORK_STACK.md](docs/NETWORK_STACK.md) | OkHttp/Retrofit timeouts, offline cache, persistent cookies, interceptor order |
+| [docs/SESSION_STATE.md](docs/SESSION_STATE.md) | MyApp initialization, UserCache, BroadcastManager, and logout cleanup |
+| [docs/WIDGETS.md](docs/WIDGETS.md) | The seven custom views under `widget/` and where each is used |
+| [docs/RESOURCES.md](docs/RESOURCES.md) | Resource density buckets, ABI filters, and local libs |
+| [docs/LOCAL_MODULES.md](docs/LOCAL_MODULES.md) | The seven git submodules and their Gradle module-name mapping |
 
 **Day-to-day**
 
@@ -58,6 +63,8 @@ Everything under [`docs/`](docs/) is written against the actual code — class n
 | [docs/GIT_WORKFLOW.md](docs/GIT_WORKFLOW.md) | Branch model and commit message format |
 | [docs/CODE_STYLE.md](docs/CODE_STYLE.md) | Naming and formatting rules |
 | [docs/ROADMAP.md](docs/ROADMAP.md) | What is implemented, what is not, and the technical debt list |
+| [docs/BUILD_TOOLCHAIN.md](docs/BUILD_TOOLCHAIN.md) | Version matrix, known incompatibilities, and the upgrade path |
+| [docs/DEVELOPMENT_CHECKLIST.md](docs/DEVELOPMENT_CHECKLIST.md) | Before/after checks for setup, code changes, and commits |
 
 **Decisions**
 
@@ -69,6 +76,8 @@ Architecture Decision Records live in [`docs/adr/`](docs/adr/). Each one records
 | [0002](docs/adr/0002-litepal-for-local-storage.md) | LitePal over Room / greenDAO / Realm |
 | [0003](docs/adr/0003-mvp-presenter-layer.md) | MVP with generic base classes |
 | [0004](docs/adr/0004-rongcloud-as-im-backend.md) | RongCloud + SealTalk as the IM backend |
+| [0005](docs/adr/0005-keep-legacy-build-baseline.md) | Keep the legacy build baseline and document it as non-buildable |
+| [0006](docs/adr/0006-persistent-cookie-and-offline-cache.md) | Persistent cookies and offline-cache isolation between accounts |
 
 # 1. Overview
 
