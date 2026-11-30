@@ -49,6 +49,14 @@ Everything under [`docs/`](docs/) is written against the actual code — class n
 | [docs/WIDGETS.md](docs/WIDGETS.md) | The seven custom views under `widget/` and where each is used |
 | [docs/RESOURCES.md](docs/RESOURCES.md) | Resource density buckets, ABI filters, and local libs |
 | [docs/LOCAL_MODULES.md](docs/LOCAL_MODULES.md) | The seven git submodules and their Gradle module-name mapping |
+| [docs/SOURCE_MAP.md](docs/SOURCE_MAP.md) | Package map of all 226 Java files, naming conventions, reading order |
+| [docs/LOGIN_FLOW.md](docs/LOGIN_FLOW.md) | Splash → login → presenter → Retrofit call chain |
+| [docs/THREADING.md](docs/THREADING.md) | RxJava schedulers and the two hand-rolled thread pools |
+| [docs/CRASH_AND_EXCEPTIONS.md](docs/CRASH_AND_EXCEPTIONS.md) | ServerException, presenter error callbacks, defensive input checks |
+| [docs/WEBVIEW.md](docs/WEBVIEW.md) | WebViewActivity settings, navigation, and ShareSDK sharing |
+| [docs/QRCODE.md](docs/QRCODE.md) | ScanActivity, ZXing decoding, result dispatch, QR card |
+| [docs/RED_PACKET.md](docs/RED_PACKET.md) | Red packet SDK init, sign auth, send/open flows |
+| [docs/SDK_INIT.md](docs/SDK_INIT.md) | The six third-party SDKs initialized in MyApp.onCreate |
 
 **Day-to-day**
 
@@ -78,6 +86,7 @@ Architecture Decision Records live in [`docs/adr/`](docs/adr/). Each one records
 | [0004](docs/adr/0004-rongcloud-as-im-backend.md) | RongCloud + SealTalk as the IM backend |
 | [0005](docs/adr/0005-keep-legacy-build-baseline.md) | Keep the legacy build baseline and document it as non-buildable |
 | [0006](docs/adr/0006-persistent-cookie-and-offline-cache.md) | Persistent cookies and offline-cache isolation between accounts |
+| [0007](docs/adr/0007-rxjava1-retrofit3-stack.md) | Keep the RxJava 1 + Retrofit 3 reactive stack |
 
 # 1. Overview
 
