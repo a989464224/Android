@@ -23,10 +23,26 @@ public class UserCache {
         return SPUtils.getInstance(UIUtils.getContext()).getString(AppConst.User.TOKEN, "");
     }
 
+    public static String getPassword() {
+        return SPUtils.getInstance(UIUtils.getContext()).getString(AppConst.User.PASSWORD, "");
+    }
+
+    public static boolean isRememberPassword() {
+        return SPUtils.getInstance(UIUtils.getContext()).getBoolean(AppConst.User.REMEMBER_PWD, false);
+    }
+
     public static void save(String id, String account, String token) {
         SPUtils.getInstance(UIUtils.getContext()).putString(AppConst.User.ID, id);
         SPUtils.getInstance(UIUtils.getContext()).putString(AppConst.User.PHONE, account);
         SPUtils.getInstance(UIUtils.getContext()).putString(AppConst.User.TOKEN, token);
+    }
+
+    /**
+     * 保存「记住密码」状态：勾选时保存密码，未勾选则清空已保存的密码
+     */
+    public static void savePassword(String password, boolean remember) {
+        SPUtils.getInstance(UIUtils.getContext()).putString(AppConst.User.PASSWORD, remember ? password : "");
+        SPUtils.getInstance(UIUtils.getContext()).putBoolean(AppConst.User.REMEMBER_PWD, remember);
     }
 
     public static void clear() {

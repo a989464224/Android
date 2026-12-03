@@ -15,6 +15,7 @@ import com.lqr.wechat.R;
 import com.lqr.wechat.api.ApiRetrofit;
 import com.lqr.wechat.db.DBManager;
 import com.lqr.wechat.db.model.Friend;
+import com.lqr.wechat.db.model.GroupMember;
 import com.lqr.wechat.db.model.Groups;
 import com.lqr.wechat.model.cache.UserCache;
 import com.lqr.wechat.model.response.CreateGroupResponse;
@@ -181,7 +182,11 @@ public class CreateGroupAtPresenter extends BasePresenter<ICreateGroupAtView> {
     }
 
     public void createGroup() {
-        mSelectedData.add(0, DBManager.getInstance().getFriendById(UserCache.getId()));
+        // 自己可能还没写入好友表，这里判空，避免 null 导致 NPE
+        Friend self = DBManager.getInstance().getFriendById(UserCache.getId());
+        if (self != null) {
+            mSelectedData.add(0, self);
+        }
         int size = mSelectedData.size();
         if (size == 0)
             return;
@@ -213,7 +218,15 @@ public class CreateGroupAtPresenter extends BasePresenter<ICreateGroupAtView> {
                     if (createGroupResponse.getCode() == 200) {
                         UIUtils.showToast(UIUtils.getString(R.string.create_group_success));
                         CreateGroupResponse.ResultEntity resultEntity = createGroupResponse.getResult();
-                        DBManager.getInstance().saveOrUpdateGroup(new Groups(resultEntity.getId(), mGroupName, null, String.valueOf(0)));
+                        String groupId = resultEntity.getId();
+                        DBManager.getInstance().saveOrUpdateGroup(new Groups(groupId, mGroupName, null, String.valueOf(0)));
+                        // 保存群成员到本地，否则会话列表 filterData 会因为"没有群成员"把群会话移除
+                        for (Friend friend : mSelectedData) {
+                            if (friend != null) {
+                                DBManager.getInstance().saveOrUpdateGroupMember(
+                                        new GroupMember(groupId, friend.getUserId(), friend.getName(), friend.getPortraitUri(), ""));
+                            }
+                        }
                         Intent intent = new Intent(mContext, SessionActivity.class);
                         intent.putExtra("sessionId", resultEntity.getId());
                         intent.putExtra("sessionType", SessionActivity.SESSION_TYPE_GROUP);

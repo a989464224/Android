@@ -42,8 +42,10 @@ public class SplashActivity extends BaseActivity {
                         //相机、麦克风
                         Manifest.permission.RECORD_AUDIO,
                         Manifest.permission.CAMERA,
-                        //存储空间
-                        Manifest.permission.WRITE_EXTERNAL_STORAGE
+                        //存储空间（读相册：Android 13+ 用 READ_MEDIA_IMAGES，老版本用 READ_EXTERNAL_STORAGE）
+                        Manifest.permission.WRITE_EXTERNAL_STORAGE,
+                        Manifest.permission.READ_EXTERNAL_STORAGE,
+                        Manifest.permission.READ_MEDIA_IMAGES
                 )
                 .request();
         if (!TextUtils.isEmpty(UserCache.getToken())) {

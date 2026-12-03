@@ -1,79 +1,552 @@
 /*
- * 本地 mock 后端：伪造 SealTalk(api.sealtalk.im) 的接口，让 App 能走通
- * 「获取验证码 → 注册 / 登录 → 进主界面」。
+ * 本地 mock 后端：模拟 SealTalk 的账号 + 好友 + 文字聊天。
+ *
+ * 已实现：
+ *   - 注册/登录/验证码（验证码固定 123456）
+ *   - 好友：按手机号搜索、发好友请求、同意、好友关系列表
+ *   - 文字聊天：发文字消息、拉历史消息、会话列表（轮询刷新用）
+ *
+ * 会话：登录成功后通过 Set-Cookie 记录当前用户（uid=手机号），
+ *       好友/消息接口据此判断"我是谁"。
+ *
+ * 数据持久化：注册账号 + 好友关系 + 消息都存到 data.json，重启不丢。
  *
  * 用法：
  *   node mock-server/server.js
- * 然后配合 adb reverse：
  *   adb reverse tcp:8080 tcp:8080
- * App 的 BASE_URL 已指向 http://127.0.0.1:8080/
  *
- * 注意：验证码接口不校验，随便填（如 123456）。真聊天/好友数据不存在。
+ * 预置演示账号：13800138000 / 123456（昵称「演示用户」）。
  */
 const http = require('http');
+const fs = require('fs');
+const path = require('path');
 
 const PORT = 8080;
-const MOCK_USER_ID = 'mockuser123';
-const MOCK_TOKEN = 'mock-rong-token';
+const FIXED_CODE = '123456';
+const DATA_FILE = path.join(__dirname, 'data.json');
 
-function sendJson(res, code, body) {
-    res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8' });
+// ============ 持久化状态 ============
+let db = {
+    users: {},            // phone -> { id, password, nickname, balance }
+    friendships: [],      // { a, b, status(10=待验证,20=已加好友), message, updatedAt }
+    messages: [],         // { id, fromId, toId, content, sentTime }
+    groups: {},           // groupId -> { id, name, members:[phone], creator: phone }
+    redPackets: {},       // id -> { id, senderPhone, toId, perAmount, count, remainingCount, message, opened:{phone:amount} }
+};
+let nextMessageId = 1;
+let nextGroupId = 1;
+let nextRedPacketId = 1;
+
+// 图片存储（内存，不持久化，避免 data.json 膨胀）
+const images = {};  // id -> base64 string
+let nextImageId = 1;
+
+const pendingCodes = {};       // phone -> code（不持久化）
+const verificationTokens = {}; // token -> phone（不持久化）
+
+function loadData() {
+    try {
+        if (fs.existsSync(DATA_FILE)) {
+            const data = JSON.parse(fs.readFileSync(DATA_FILE, 'utf8'));
+            if (data.users) db.users = data.users;
+            if (data.friendships) db.friendships = data.friendships;
+            if (data.messages) db.messages = data.messages;
+            if (data.groups) db.groups = data.groups;
+            if (data.redPackets) db.redPackets = data.redPackets;
+            if (data.nextMessageId) nextMessageId = data.nextMessageId;
+            if (data.nextGroupId) nextGroupId = data.nextGroupId;
+            if (data.nextRedPacketId) nextRedPacketId = data.nextRedPacketId;
+        }
+    } catch (e) {
+        console.error('[mock] 读取 data.json 失败:', e.message);
+    }
+    // 确保每个用户都有余额字段
+    for (const phone in db.users) {
+        if (typeof db.users[phone].balance !== 'number') {
+            db.users[phone].balance = 1000;
+        }
+    }
+}
+
+function saveData() {
+    try {
+        db.nextMessageId = nextMessageId;
+        db.nextGroupId = nextGroupId;
+        db.nextRedPacketId = nextRedPacketId;
+        fs.writeFileSync(DATA_FILE, JSON.stringify(db, null, 2));
+    } catch (e) {
+        console.error('[mock] 写入 data.json 失败:', e.message);
+    }
+}
+
+loadData();
+// 确保演示账号存在
+if (!db.users['13800138000']) {
+    db.users['13800138000'] = { id: 'mock_13800138000', password: '123456', nickname: '演示用户', balance: 1000 };
+    saveData();
+}
+
+// ============ 工具 ============
+function sendJson(res, code, body, headers) {
+    const h = Object.assign({ 'Content-Type': 'application/json; charset=utf-8' }, headers || {});
+    res.writeHead(code, h);
     res.end(JSON.stringify(body));
 }
 
-// 业务成功响应统一为 { code: 200, result: ... }
-function ok(res, result) {
-    sendJson(res, 200, { code: 200, result: result });
+function ok(res, result, headers) {
+    sendJson(res, 200, { code: 200, result: result }, headers);
 }
 
-function handle(req, res) {
-    const method = req.method;
-    const url = new URL(req.url, 'http://localhost');
-    const path = url.pathname;
+function fail(res, code) {
+    sendJson(res, 200, { code: code, result: null });
+}
 
-    console.log(`[mock] ${method} ${path}`);
+function readBody(req, callback) {
+    let data = '';
+    req.on('data', chunk => { data += chunk; });
+    req.on('end', () => {
+        try {
+            callback(data ? JSON.parse(data) : {});
+        } catch (e) {
+            callback({});
+        }
+    });
+}
 
-    // ---------- 认证流程 ----------
-    if (method === 'POST' && path === '/user/check_phone_available') {
-        return ok(res, false); // false = 手机号可用（未注册）
+function currentPhone(req) {
+    const cookie = req.headers.cookie || '';
+    const m = cookie.match(/(?:^|;\s*)uid=([^;]+)/);
+    return m ? decodeURIComponent(m[1]) : null;
+}
+
+// 把 App 传的 id（形如 mock_<phone>）统一转成手机号
+function phoneOf(idOrPhone) {
+    const s = idOrPhone || '';
+    return s.startsWith('mock_') ? s.slice(5) : s;
+}
+
+// 把手机号/群 id 转成 App 用的 id
+function idOf(phoneOrGroupId) {
+    const s = phoneOrGroupId || '';
+    return s.startsWith('group_') ? s : 'mock_' + s;
+}
+
+function userInfoOf(phone) {
+    const u = db.users[phone];
+    return u ? { id: u.id, nickname: u.nickname, portraitUri: '' } : null;
+}
+
+// 把一条 friendship 记录转成"某个用户视角"的响应项
+function relationshipView(fs, viewerPhone) {
+    const isSender = fs.a === viewerPhone;
+    const otherPhone = isSender ? fs.b : fs.a;
+    const other = userInfoOf(otherPhone);
+    if (!other) return null;
+    let status = fs.status;
+    if (fs.status === 10) {
+        status = isSender ? 10 : 11; // 10=我发起的, 11=别人发来的
     }
-    if (method === 'POST' && path === '/user/send_code') {
-        return ok(res, {}); // SendCodeResponse 只有 code
-    }
-    if (method === 'POST' && path === '/user/verify_code') {
-        return ok(res, { verification_token: 'mock-verification-token' });
-    }
-    if (method === 'POST' && path === '/user/register') {
-        return ok(res, { id: MOCK_USER_ID });
-    }
-    if (method === 'POST' && path === '/user/login') {
-        return ok(res, { id: MOCK_USER_ID, token: MOCK_TOKEN });
-    }
-    if (method === 'GET' && path === '/user/get_token') {
-        return ok(res, { id: MOCK_USER_ID, token: MOCK_TOKEN });
+    return {
+        displayName: other.nickname,
+        message: fs.message || '',
+        status: status,
+        updatedAt: fs.updatedAt,
+        user: other,
+    };
+}
+
+// ============ GET ============
+function handleGet(req, res, path, query) {
+    // 余额
+    if (path === '/wallet/balance') {
+        const me = currentPhone(req);
+        if (!me) return fail(res, 401);
+        const balance = db.users[me] ? (db.users[me].balance || 0) : 0;
+        return ok(res, { balance: balance });
     }
 
-    // ---------- 主界面会用到的查询（返回空，避免 404 / 解析报错） ----------
-    if (method === 'GET' && path === '/user/groups') return ok(res, []);
-    if (method === 'GET' && path === '/friendship/all') return ok(res, []);
-    if (method === 'GET' && path === '/user/blacklist') return ok(res, []);
-    if (method === 'GET' && path === '/misc/demo_square') return ok(res, []);
-    if (method === 'GET' && path === '/misc/client_version') return ok(res, {});
-    if (method === 'GET' && path === '/user/get_image_token') return ok(res, { token: '', domain: '', bucket: '' });
-    if (method === 'GET' && path === '/user/sync/0') return ok(res, { version: 0, users: [], groups: [] });
-
-    // 单个用户信息（/user/{id}）：返回假昵称，避免 App 里 Uri.parse(null) 崩溃
-    if (method === 'GET' && /^\/user\/[^/]+$/.test(path)) {
-        return ok(res, { id: path.slice(6), nickname: 'Mock用户', portraitUri: '' });
+    // 红包状态（用于显示"已抢光/已抢过"）
+    let rp = path.match(/^\/redpacket\/([^/]+)$/);
+    if (rp) {
+        const me = currentPhone(req);
+        const p = db.redPackets[rp[1]];
+        if (!p) return fail(res, 1004);
+        const myAmount = p.opened[me];
+        return ok(res, {
+            id: p.id,
+            senderPhone: p.senderPhone,
+            message: p.message,
+            perAmount: p.perAmount,
+            remainingCount: p.remainingCount,
+            opened: myAmount !== undefined,
+            myAmount: myAmount !== undefined ? myAmount : null,
+        });
     }
 
-    // ---------- 兜底：一律返回空成功，避免任何接口 404 导致崩溃 ----------
+    // 按手机号搜索用户：/user/find/{region}/{phone}
+    let m = path.match(/^\/user\/find\/[^/]+\/([^/]+)$/);
+    if (m) {
+        const phone = decodeURIComponent(m[1]);
+        const u = userInfoOf(phone);
+        if (u) return ok(res, u);
+        return fail(res, 1004); // 用户不存在
+    }
+
+    // 群列表
+    if (path === '/user/groups') {
+        const me = currentPhone(req);
+        if (!me) return fail(res, 401);
+        const list = [];
+        for (const gid in db.groups) {
+            const g = db.groups[gid];
+            if (g.members.indexOf(me) >= 0) {
+                list.push({
+                    role: g.creator === me ? 0 : 1,
+                    group: { id: g.id, name: g.name, portraitUri: '', creatorId: idOf(g.creator), memberCount: g.members.length }
+                });
+            }
+        }
+        return ok(res, list);
+    }
+    if (path === '/user/blacklist') return ok(res, []);
+    if (path === '/misc/demo_square') return ok(res, []);
+    if (path === '/misc/client_version') return ok(res, {});
+    if (path === '/user/get_image_token') return ok(res, { token: '', domain: '', bucket: '' });
+    if (path === '/user/sync/0') return ok(res, { version: 0, users: [], groups: [] });
+
+    // 好友关系列表
+    if (path === '/friendship/all') {
+        const me = currentPhone(req);
+        if (!me) return fail(res, 401);
+        const list = db.friendships
+            .filter(fs => fs.a === me || fs.b === me)
+            .map(fs => relationshipView(fs, me))
+            .filter(Boolean);
+        return ok(res, list);
+    }
+
+    // 群成员列表：/group/{id}/members
+    m = path.match(/^\/group\/([^/]+)\/members$/);
+    if (m) {
+        const g = db.groups[m[1]];
+        if (!g) return fail(res, 1004);
+        const list = g.members.map(phone => ({
+            displayName: '',
+            role: phone === g.creator ? 0 : 1,
+            createdAt: new Date().toISOString(),
+            user: userInfoOf(phone) || { id: idOf(phone), nickname: phone, portraitUri: '' }
+        }));
+        return ok(res, list);
+    }
+
+    // 单个群信息 /group/{id}
+    m = path.match(/^\/group\/([^/]+)$/);
+    if (m) {
+        const g = db.groups[m[1]];
+        if (!g) return fail(res, 1004);
+        return ok(res, { id: g.id, name: g.name, portraitUri: '', creatorId: idOf(g.creator), memberCount: g.members.length });
+    }
+
+    // 单个用户信息 /user/{id}
+    m = path.match(/^\/user\/([^/]+)$/);
+    if (m) {
+        const id = m[1];
+        const phone = id.startsWith('mock_') ? id.slice(5) : '';
+        const u = phone ? userInfoOf(phone) : null;
+        return ok(res, u || { id: id, nickname: 'Mock用户', portraitUri: '' });
+    }
+
+    // 拉取历史消息：/message/history?toId=xxx（toId 是好友 id 或群 id）
+    if (path === '/message/history') {
+        const me = currentPhone(req);
+        if (!me) return fail(res, 401);
+        const rawToId = query.get('toId') || '';
+        const isGroup = rawToId.startsWith('group_');
+        const toPhone = phoneOf(rawToId);
+        const list = db.messages
+            .filter(msg => isGroup
+                ? (msg.toId === toPhone)
+                : ((msg.fromId === me && msg.toId === toPhone) || (msg.fromId === toPhone && msg.toId === me)))
+            .sort((a, b) => a.id - b.id)
+            .map(msg => ({
+                id: msg.id,
+                fromId: idOf(msg.fromId),
+                toId: idOf(msg.toId),
+                type: msg.type || 'text',
+                content: msg.content,
+                lat: msg.lat,
+                lng: msg.lng,
+                poi: msg.poi,
+                imgUrl: msg.imgUrl,
+                redPacketId: msg.redPacketId,
+                sentTime: msg.sentTime,
+            }));
+        return ok(res, list);
+    }
+
+    // 会话列表：/conversation/list（单聊 + 群聊）
+    if (path === '/conversation/list') {
+        const me = currentPhone(req);
+        if (!me) return fail(res, 401);
+        const map = {};
+        for (const msg of db.messages) {
+            let other = null;
+            if (msg.toId.startsWith('group_')) {
+                const g = db.groups[msg.toId];
+                if (!g || g.members.indexOf(me) < 0) continue;
+                other = msg.toId;
+            } else {
+                if (msg.fromId !== me && msg.toId !== me) continue;
+                other = msg.fromId === me ? msg.toId : msg.fromId;
+            }
+            if (!map[other] || msg.id > map[other].messageId) {
+                let lastContent = msg.content;
+                if (msg.type === 'location') lastContent = '[位置]';
+                else if (msg.type === 'image') lastContent = '[图片]';
+                else if (msg.type === 'redpacket') lastContent = '[红包]';
+                map[other] = { targetId: idOf(other), lastContent: lastContent, sentTime: msg.sentTime, messageId: msg.id };
+            }
+        }
+        const list = Object.values(map).sort((a, b) => b.messageId - a.messageId);
+        return ok(res, list);
+    }
+
+    return ok(res, {});
+}
+
+// ============ POST ============
+function handlePost(req, res, path, body) {
+    const phone = body.phone;
+    const code = body.code;
+    const password = body.password;
+    const nickname = body.nickname;
+    const verification_token = body.verification_token;
+
+    if (path === '/user/check_phone_available') {
+        if (db.users[phone]) return fail(res, 1000);
+        return ok(res, true);
+    }
+
+    if (path === '/user/send_code') {
+        pendingCodes[phone] = FIXED_CODE;
+        console.log(`[mock] 验证码已"发送"到 ${phone}，验证码 = ${FIXED_CODE}`);
+        return ok(res, {});
+    }
+
+    if (path === '/user/verify_code') {
+        if (pendingCodes[phone] && pendingCodes[phone] === code) {
+            const token = 'tok_' + phone;
+            verificationTokens[token] = phone;
+            delete pendingCodes[phone];
+            return ok(res, { verification_token: token });
+        }
+        return fail(res, 1001);
+    }
+
+    if (path === '/user/register') {
+        const p = verificationTokens[verification_token];
+        if (!p) return fail(res, 1001);
+        db.users[p] = { id: 'mock_' + p, password: password, nickname: nickname, balance: 1000 };
+        delete verificationTokens[verification_token];
+        saveData();
+        console.log(`[mock] 注册成功: ${p}（${nickname}）`);
+        return ok(res, { id: 'mock_' + p });
+    }
+
+    if (path === '/user/login') {
+        const u = db.users[phone];
+        if (u && u.password === password) {
+            console.log(`[mock] 登录成功: ${phone}`);
+            // 用 cookie 记录当前用户（Max-Age 30 天，保证 App 重启后仍能识别）
+            return ok(res, { id: u.id, token: 'mock-rong-token' },
+                { 'Set-Cookie': 'uid=' + encodeURIComponent(phone) + '; Path=/; Max-Age=2592000' });
+        }
+        console.log(`[mock] 登录失败: ${phone}（账号或密码错误）`);
+        return fail(res, 1002);
+    }
+
+    // 发好友请求
+    if (path === '/friendship/invite') {
+        const me = currentPhone(req);
+        if (!me) return fail(res, 401);
+        const friendId = body.friendId || '';
+        const targetPhone = friendId.startsWith('mock_') ? friendId.slice(5) : friendId;
+        if (!db.users[targetPhone]) return fail(res, 1004);
+        if (me === targetPhone) return fail(res, 1005);
+        // 已存在关系则不再重复
+        const exists = db.friendships.some(fs => (fs.a === me && fs.b === targetPhone) || (fs.a === targetPhone && fs.b === me));
+        if (!exists) {
+            db.friendships.push({ a: me, b: targetPhone, status: 10, message: body.message || '', updatedAt: new Date().toISOString() });
+            saveData();
+        }
+        console.log(`[mock] ${me} 请求添加 ${targetPhone} 为好友`);
+        return ok(res, {});
+    }
+
+    // 同意好友请求
+    if (path === '/friendship/agree') {
+        const me = currentPhone(req);
+        if (!me) return fail(res, 401);
+        const friendId = body.friendId || '';
+        const targetPhone = friendId.startsWith('mock_') ? friendId.slice(5) : friendId;
+        const fs = db.friendships.find(f => (f.a === targetPhone && f.b === me) || (f.a === me && f.b === targetPhone));
+        if (!fs) return fail(res, 1004);
+        fs.status = 20;
+        fs.updatedAt = new Date().toISOString();
+        saveData();
+        console.log(`[mock] ${me} 与 ${targetPhone} 成为好友`);
+        return ok(res, {});
+    }
+
+    // 创建群聊
+    if (path === '/group/create') {
+        const me = currentPhone(req);
+        if (!me) return fail(res, 401);
+        const name = body.name || '群聊';
+        const memberIds = body.memberIds || [];
+        const members = [me];
+        for (const mid of memberIds) {
+            const p = phoneOf(mid);
+            if (p && p !== me && members.indexOf(p) < 0 && db.users[p]) {
+                members.push(p);
+            }
+        }
+        const groupId = 'group_' + (nextGroupId++);
+        db.groups[groupId] = { id: groupId, name: name, members: members, creator: me };
+        saveData();
+        console.log(`[mock] ${me} 创建群聊 ${name}（${members.length}人）`);
+        return ok(res, { id: groupId });
+    }
+
+    // 上传图片（base64）
+    if (path === '/image/upload') {
+        const base64 = body.base64 || '';
+        if (!base64) return fail(res, 1006);
+        const id = 'img_' + (nextImageId++);
+        images[id] = base64;
+        console.log(`[mock] 上传图片 ${id}（约 ${Math.round(base64.length * 3 / 4 / 1024)}KB）`);
+        return ok(res, { url: 'http://127.0.0.1:8080/image/' + id });
+    }
+
+    // 发红包（普通红包：每人固定金额）
+    if (path === '/redpacket/send') {
+        const me = currentPhone(req);
+        if (!me) return fail(res, 401);
+        const amount = Number(body.amount) || 0;
+        const count = Math.max(1, Number(body.count) || 1);
+        const message = body.message || '';
+        if (amount <= 0) return fail(res, 1006);
+        const total = amount * count;
+        if ((db.users[me].balance || 0) < total) return fail(res, 1007); // 余额不足
+        db.users[me].balance -= total;
+        const id = 'rp_' + (nextRedPacketId++);
+        db.redPackets[id] = {
+            id: id,
+            senderPhone: me,
+            toId: phoneOf(body.toId),
+            perAmount: amount,
+            count: count,
+            remainingCount: count,
+            message: message,
+            opened: {},
+        };
+        saveData();
+        console.log(`[mock] ${me} 发红包 ${id}：${amount}元 x ${count}个（共${total}元）`);
+        return ok(res, { id: id });
+    }
+
+    // 拆红包
+    if (path === '/redpacket/open') {
+        const me = currentPhone(req);
+        if (!me) return fail(res, 401);
+        const rp = db.redPackets[body.redPacketId];
+        if (!rp) return fail(res, 1004);
+        if (rp.opened[me] !== undefined) return fail(res, 1008); // 已抢过
+        if (rp.remainingCount <= 0) return fail(res, 1009); // 已抢光
+        rp.remainingCount--;
+        rp.opened[me] = rp.perAmount;
+        db.users[me].balance = (db.users[me].balance || 0) + rp.perAmount;
+        saveData();
+        console.log(`[mock] ${me} 拆红包 ${rp.id}：+${rp.perAmount}元`);
+        return ok(res, { amount: rp.perAmount, remainCount: rp.remainingCount });
+    }
+
+    // 充值（测试用，模拟有钱）
+    if (path === '/wallet/recharge') {
+        const me = currentPhone(req);
+        if (!me) return fail(res, 401);
+        const amount = Number(body.amount) || 0;
+        db.users[me].balance = (db.users[me].balance || 0) + amount;
+        saveData();
+        console.log(`[mock] ${me} 充值 +${amount}元，余额 ${db.users[me].balance}`);
+        return ok(res, { balance: db.users[me].balance });
+    }
+
+    // 发消息（文字 / 位置）
+    if (path === '/message/send') {
+        const me = currentPhone(req);
+        if (!me) return fail(res, 401);
+        const toPhone = phoneOf(body.toId);
+        const type = body.type || 'text';
+        const msg = {
+            id: nextMessageId++,
+            fromId: me,
+            toId: toPhone,
+            type: type,
+            content: body.content || '',
+            lat: body.lat,
+            lng: body.lng,
+            poi: body.poi || '',
+            imgUrl: body.imgUrl || '',
+            redPacketId: body.redPacketId || '',
+            sentTime: Date.now(),
+        };
+        db.messages.push(msg);
+        saveData();
+        return ok(res, {
+            id: msg.id,
+            fromId: idOf(msg.fromId),
+            toId: idOf(msg.toId),
+            type: msg.type,
+            content: msg.content,
+            lat: msg.lat,
+            lng: msg.lng,
+            poi: msg.poi,
+            imgUrl: msg.imgUrl,
+            redPacketId: msg.redPacketId,
+            sentTime: msg.sentTime,
+        });
+    }
+
     return ok(res, {});
 }
 
 const server = http.createServer((req, res) => {
+    const method = req.method;
+    const url = new URL(req.url, 'http://localhost');
+    const path = url.pathname;
+    console.log(`[mock] ${method} ${path}`);
+
+    // 图片回传（二进制，不走 JSON）
+    if (method === 'GET' && path.startsWith('/image/')) {
+        const id = path.slice('/image/'.length);
+        const img = images[id];
+        if (img) {
+            res.writeHead(200, { 'Content-Type': 'image/jpeg' });
+            res.end(Buffer.from(img, 'base64'));
+        } else {
+            res.writeHead(404);
+            res.end('not found');
+        }
+        return;
+    }
+
     try {
-        handle(req, res);
+        if (method === 'GET') {
+            handleGet(req, res, path, url.searchParams);
+        } else {
+            readBody(req, body => handlePost(req, res, path, body));
+        }
     } catch (e) {
         console.error('[mock] error:', e);
         sendJson(res, 500, { code: 500, result: null });
@@ -82,4 +555,7 @@ const server = http.createServer((req, res) => {
 
 server.listen(PORT, () => {
     console.log(`Mock server running at http://127.0.0.1:${PORT}/`);
+    console.log(`账号数: ${Object.keys(db.users).length}，好友关系: ${db.friendships.length}，消息: ${db.messages.length}`);
+    console.log(`数据文件: ${DATA_FILE}`);
+    console.log(`预置演示账号: 13800138000 / 123456`);
 });

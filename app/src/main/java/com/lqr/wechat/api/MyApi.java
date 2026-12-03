@@ -6,6 +6,7 @@ import com.lqr.wechat.model.response.AddToBlackListResponse;
 import com.lqr.wechat.model.response.AgreeFriendsResponse;
 import com.lqr.wechat.model.response.ChangePasswordResponse;
 import com.lqr.wechat.model.response.CheckPhoneResponse;
+import com.lqr.wechat.model.response.ConversationListResponse;
 import com.lqr.wechat.model.response.CreateGroupResponse;
 import com.lqr.wechat.model.response.DefaultConversationResponse;
 import com.lqr.wechat.model.response.DeleteFriendResponse;
@@ -20,9 +21,16 @@ import com.lqr.wechat.model.response.GetTokenResponse;
 import com.lqr.wechat.model.response.GetUserInfoByIdResponse;
 import com.lqr.wechat.model.response.GetUserInfoByPhoneResponse;
 import com.lqr.wechat.model.response.GetUserInfosResponse;
+import com.lqr.wechat.model.response.ImageUploadResponse;
 import com.lqr.wechat.model.response.JoinGroupResponse;
 import com.lqr.wechat.model.response.LoginResponse;
+import com.lqr.wechat.model.response.MessageHistoryResponse;
+import com.lqr.wechat.model.response.MessageSendResponse;
 import com.lqr.wechat.model.response.QiNiuTokenResponse;
+import com.lqr.wechat.model.response.RedPacketInfoResponse;
+import com.lqr.wechat.model.response.RedPacketOpenResponse;
+import com.lqr.wechat.model.response.RedPacketSendResponse;
+import com.lqr.wechat.model.response.WalletBalanceResponse;
 import com.lqr.wechat.model.response.QuitGroupResponse;
 import com.lqr.wechat.model.response.RegisterResponse;
 import com.lqr.wechat.model.response.RemoveFromBlackListResponse;
@@ -217,5 +225,42 @@ public interface MyApi {
     //下载图片
     @GET
     Observable<ResponseBody> downloadPic(@Url String url);
+
+
+    //发送文字消息
+    @POST("message/send")
+    Observable<MessageSendResponse> sendMessage(@Body RequestBody body);
+
+    //拉取与某人的历史消息
+    @GET("message/history")
+    Observable<MessageHistoryResponse> getMessageHistory(@Query("toId") String toId);
+
+    //会话列表
+    @GET("conversation/list")
+    Observable<ConversationListResponse> getConversationList();
+
+    //上传图片（base64）
+    @POST("image/upload")
+    Observable<ImageUploadResponse> uploadImage(@Body RequestBody body);
+
+    //余额
+    @GET("wallet/balance")
+    Observable<WalletBalanceResponse> getWalletBalance();
+
+    //充值
+    @POST("wallet/recharge")
+    Observable<WalletBalanceResponse> recharge(@Body RequestBody body);
+
+    //发红包
+    @POST("redpacket/send")
+    Observable<RedPacketSendResponse> sendRedPacket(@Body RequestBody body);
+
+    //拆红包
+    @POST("redpacket/open")
+    Observable<RedPacketOpenResponse> openRedPacket(@Body RequestBody body);
+
+    //红包状态
+    @GET("redpacket/{id}")
+    Observable<RedPacketInfoResponse> getRedPacketInfo(@Path("id") String id);
 
 }

@@ -1,5 +1,6 @@
 package com.lqr.wechat.ui.view;
 
+import android.widget.CheckBox;
 import android.widget.EditText;
 
 /**
@@ -11,4 +12,6 @@ public interface ILoginAtView {
     EditText getEtPhone();
 
     EditText getEtPwd();
+
+    CheckBox getCbRememberPwd();
 }

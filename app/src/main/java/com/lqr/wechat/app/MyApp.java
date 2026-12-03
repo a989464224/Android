@@ -391,7 +391,7 @@ public class MyApp extends BaseApp implements RongIMClient.OnReceiveMessageListe
 
             @Override
             public RedPacketInfo initCurrentUserSync() {
-                return RedPacketUtil.getCurrentUserInfo();
+                return null;
             }
         });
         //Red packet SDK logs only in debug builds

@@ -27,6 +27,7 @@
     <string name="phone_format_error">手机格式有误</string>
     <string name="phone_not_empty">手机号不能为空</string>
     <string name="password_not_empty">密码不能为空</string>
+    <string name="password_format_error">密码长度需为6-20位</string>
     <string name="nickname_not_empty">昵称不能为空</string>
     <string name="vertify_code_not_empty">验证码不能为空</string>
     <string name="disconnect_server">与服务器失联</string>

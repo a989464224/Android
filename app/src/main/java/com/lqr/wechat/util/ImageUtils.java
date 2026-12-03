@@ -448,6 +448,65 @@ public class ImageUtils {
     }
 
     /**
+     * 压缩图片到适合发送的大小：长边不超过 maxSize，JPEG 质量为 quality。
+     * 用于"发送原图/发送图片"，避免用 160px 缩略图导致点开大图模糊。
+     */
+    public static File compressImage(String srcImgPath, int maxSize, int quality) {
+        if (thumbImgDir == null)
+            thumbImgDir = new File(thumbImgDirPath);
+        if (!thumbImgDir.exists())
+            thumbImgDir.mkdirs();
+
+        BitmapFactory.Options options = new BitmapFactory.Options();
+        options.inJustDecodeBounds = true;
+        BitmapFactory.decodeFile(srcImgPath, options);
+        if (options.outWidth <= 0 || options.outHeight <= 0) {
+            return null;
+        }
+        int longSide = Math.max(options.outWidth, options.outHeight);
+        int inSampleSize = 1;
+        while (longSide / (inSampleSize * 2) >= maxSize) {
+            inSampleSize *= 2;
+        }
+        options.inSampleSize = inSampleSize;
+        options.inJustDecodeBounds = false;
+        Bitmap bmp = BitmapFactory.decodeFile(srcImgPath, options);
+        if (bmp == null) {
+            return null;
+        }
+        // 采样后长边可能仍略大于 maxSize，再精确缩放一次
+        int bmpLongSide = Math.max(bmp.getWidth(), bmp.getHeight());
+        if (bmpLongSide > maxSize) {
+            float scale = (float) maxSize / bmpLongSide;
+            int w = Math.round(bmp.getWidth() * scale);
+            int h = Math.round(bmp.getHeight() * scale);
+            Bitmap scaled = Bitmap.createScaledBitmap(bmp, w, h, true);
+            if (scaled != bmp) {
+                bmp.recycle();
+            }
+            bmp = scaled;
+        }
+
+        File outFile = new File(thumbImgDir, System.currentTimeMillis() + FileUtils.getFileNameFromPath(srcImgPath));
+        FileOutputStream fos = null;
+        boolean saved = false;
+        try {
+            fos = new FileOutputStream(outFile);
+            saved = bmp.compress(Bitmap.CompressFormat.JPEG, quality, fos);
+        } catch (IOException e) {
+            LogUtils.e(e);
+        } finally {
+            IOUtils.close(fos);
+            bmp.recycle();
+        }
+        if (!saved) {
+            outFile.delete();
+            return null;
+        }
+        return outFile;
+    }
+
+    /**
      * 获取压缩后的图片
      *
      * @param res

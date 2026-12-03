@@ -20,6 +20,11 @@ import com.lqr.wechat.model.request.RegisterRequest;
 import com.lqr.wechat.model.request.RemoveFromBlacklistRequest;
 import com.lqr.wechat.model.request.RestPasswordRequest;
 import com.lqr.wechat.model.request.SendCodeRequest;
+import com.lqr.wechat.model.request.ImageUploadRequest;
+import com.lqr.wechat.model.request.RechargeRequest;
+import com.lqr.wechat.model.request.RedPacketOpenRequest;
+import com.lqr.wechat.model.request.RedPacketSendRequest;
+import com.lqr.wechat.model.request.SendMessageRequest;
 import com.lqr.wechat.model.request.SetFriendDisplayNameRequest;
 import com.lqr.wechat.model.request.SetGroupDisplayNameRequest;
 import com.lqr.wechat.model.request.SetGroupNameRequest;
@@ -53,6 +58,14 @@ import com.lqr.wechat.model.response.QuitGroupResponse;
 import com.lqr.wechat.model.response.RegisterResponse;
 import com.lqr.wechat.model.response.RemoveFromBlackListResponse;
 import com.lqr.wechat.model.response.RestPasswordResponse;
+import com.lqr.wechat.model.response.ConversationListResponse;
+import com.lqr.wechat.model.response.MessageHistoryResponse;
+import com.lqr.wechat.model.response.ImageUploadResponse;
+import com.lqr.wechat.model.response.MessageSendResponse;
+import com.lqr.wechat.model.response.RedPacketInfoResponse;
+import com.lqr.wechat.model.response.RedPacketOpenResponse;
+import com.lqr.wechat.model.response.RedPacketSendResponse;
+import com.lqr.wechat.model.response.WalletBalanceResponse;
 import com.lqr.wechat.model.response.SendCodeResponse;
 import com.lqr.wechat.model.response.SetFriendDisplayNameResponse;
 import com.lqr.wechat.model.response.SetGroupDisplayNameResponse;
@@ -281,6 +294,66 @@ public class ApiRetrofit extends BaseApiRetrofit {
 
     public Observable<SyncTotalDataResponse> syncTotalData(String version) {
         return mApi.syncTotalData(version);
+    }
+
+    //发送文字消息
+    public Observable<MessageSendResponse> sendMessage(String toId, String content) {
+        return mApi.sendMessage(getRequestBody(new SendMessageRequest(toId, content)));
+    }
+
+    //发送位置消息
+    public Observable<MessageSendResponse> sendLocationMessage(String toId, double lat, double lng, String poi, String imgUrl) {
+        return mApi.sendMessage(getRequestBody(new SendMessageRequest(toId, lat, lng, poi, imgUrl)));
+    }
+
+    //上传图片（base64）
+    public Observable<ImageUploadResponse> uploadImage(String base64) {
+        return mApi.uploadImage(getRequestBody(new ImageUploadRequest(base64)));
+    }
+
+    //发送图片消息
+    public Observable<MessageSendResponse> sendImageMessage(String toId, String imgUrl) {
+        return mApi.sendMessage(getRequestBody(SendMessageRequest.image(toId, imgUrl)));
+    }
+
+    //发送红包消息
+    public Observable<MessageSendResponse> sendRedPacketMessage(String toId, String redPacketId, String message) {
+        return mApi.sendMessage(getRequestBody(SendMessageRequest.redPacket(toId, redPacketId, message)));
+    }
+
+    //余额
+    public Observable<WalletBalanceResponse> getWalletBalance() {
+        return mApi.getWalletBalance();
+    }
+
+    //充值
+    public Observable<WalletBalanceResponse> recharge(double amount) {
+        return mApi.recharge(getRequestBody(new RechargeRequest(amount)));
+    }
+
+    //发红包
+    public Observable<RedPacketSendResponse> sendRedPacket(String toId, double amount, int count, String message) {
+        return mApi.sendRedPacket(getRequestBody(new RedPacketSendRequest(toId, amount, count, message)));
+    }
+
+    //拆红包
+    public Observable<RedPacketOpenResponse> openRedPacket(String redPacketId) {
+        return mApi.openRedPacket(getRequestBody(new RedPacketOpenRequest(redPacketId)));
+    }
+
+    //红包状态
+    public Observable<RedPacketInfoResponse> getRedPacketInfo(String redPacketId) {
+        return mApi.getRedPacketInfo(redPacketId);
+    }
+
+    //拉取历史消息
+    public Observable<MessageHistoryResponse> getMessageHistory(String toId) {
+        return mApi.getMessageHistory(toId);
+    }
+
+    //会话列表
+    public Observable<ConversationListResponse> getConversationList() {
+        return mApi.getConversationList();
     }
 
 }
