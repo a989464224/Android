@@ -70,21 +70,26 @@ public class RecentMessageFgPresenter extends BasePresenter<IRecentMessageFgView
     }
 
     private void loadData() {
-        RongIMClient.getInstance().getConversationList(new RongIMClient.ResultCallback<List<Conversation>>() {
-            @Override
-            public void onSuccess(List<Conversation> conversations) {
-                if (conversations != null && conversations.size() > 0) {
-                    mData.clear();
-                    mData.addAll(conversations);
-                    filterData(mData);
+        // 融云 IM 已禁用，getInstance() 会返回 null 或抛异常；这里吞掉，让「消息」页显示为空而不是崩溃
+        try {
+            RongIMClient.getInstance().getConversationList(new RongIMClient.ResultCallback<List<Conversation>>() {
+                @Override
+                public void onSuccess(List<Conversation> conversations) {
+                    if (conversations != null && conversations.size() > 0) {
+                        mData.clear();
+                        mData.addAll(conversations);
+                        filterData(mData);
+                    }
                 }
-            }
 
-            @Override
-            public void onError(RongIMClient.ErrorCode errorCode) {
-                LogUtils.e("加载最近会话失败：" + errorCode);
-            }
-        });
+                @Override
+                public void onError(RongIMClient.ErrorCode errorCode) {
+                    LogUtils.e("加载最近会话失败：" + errorCode);
+                }
+            });
+        } catch (Throwable t) {
+            LogUtils.e("RongCloud disabled, skip loading conversations", t);
+        }
     }
 
     private void filterData(List<Conversation> conversations) {
