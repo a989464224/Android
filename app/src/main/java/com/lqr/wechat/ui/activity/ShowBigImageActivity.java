@@ -58,7 +58,7 @@ public class ShowBigImageActivity extends BaseActivity {
 
     @Override
     public void initView() {
-        setToolbarTitle(UIUtils.getString(R.string.header_pic));
+        setToolbarTitle(UIUtils.getString(R.string.picture));
         mIbToolbarMore.setVisibility(View.VISIBLE);
         if (TextUtils.isEmpty(mUrl)) {
             finish();

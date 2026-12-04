@@ -140,12 +140,17 @@
             />
 
         <com.lqr.optionitemview.OptionItemView
+            android:id="@+id/oivArea"
             style="@style/OptionItem"
             android:background="@drawable/selector_option_item"
             app:left_text="@string/area"
             app:left_text_color="@color/black0"
             app:left_text_margin_left="30px"
-            app:left_text_size="16sp"/>
+            app:left_text_size="16sp"
+            app:right_text=""
+            app:right_text_color="@color/gray2"
+            app:right_text_margin_right="40px"
+            app:right_text_size="14sp"/>
 
         <View
             style="@style/Line"

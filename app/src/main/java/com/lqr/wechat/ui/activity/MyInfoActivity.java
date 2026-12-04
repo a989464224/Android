@@ -40,6 +40,12 @@ public class MyInfoActivity extends BaseActivity<IMyInfoAtView, MyInfoAtPresente
     OptionItemView mOivAccount;
     @Bind(R.id.oivQRCodeCard)
     OptionItemView mOivQRCodeCard;
+    @Bind(R.id.oivGender)
+    OptionItemView mOivGender;
+    @Bind(R.id.oivSignature)
+    OptionItemView mOivSignature;
+    @Bind(R.id.oivArea)
+    OptionItemView mOivArea;
 
     @Override
     public void init() {
@@ -65,6 +71,9 @@ public class MyInfoActivity extends BaseActivity<IMyInfoAtView, MyInfoAtPresente
         });
         mOivQRCodeCard.setOnClickListener(v -> jumpToActivity(QRCodeCardActivity.class));
         mOivName.setOnClickListener(v -> jumpToActivity(ChangeMyNameActivity.class));
+        mOivGender.setOnClickListener(v -> mPresenter.changeGender());
+        mOivSignature.setOnClickListener(v -> mPresenter.changeSignature());
+        mOivArea.setOnClickListener(v -> mPresenter.changeRegion());
     }
 
     @Override
@@ -127,5 +136,20 @@ public class MyInfoActivity extends BaseActivity<IMyInfoAtView, MyInfoAtPresente
     @Override
     public OptionItemView getOivAccount() {
         return mOivAccount;
+    }
+
+    @Override
+    public OptionItemView getOivGender() {
+        return mOivGender;
+    }
+
+    @Override
+    public OptionItemView getOivSignature() {
+        return mOivSignature;
+    }
+
+    @Override
+    public OptionItemView getOivArea() {
+        return mOivArea;
     }
 }

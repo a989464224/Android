@@ -40,6 +40,9 @@ public class GetUserInfoByIdResponse {
         private String id;
         private String nickname;
         private String portraitUri;
+        private String signature;
+        private String gender;
+        private String region;
 
         public void setId(String id) {
             this.id = id;
@@ -63,6 +66,30 @@ public class GetUserInfoByIdResponse {
 
         public String getPortraitUri() {
             return portraitUri;
+        }
+
+        public String getSignature() {
+            return signature;
+        }
+
+        public void setSignature(String signature) {
+            this.signature = signature;
+        }
+
+        public String getGender() {
+            return gender;
+        }
+
+        public void setGender(String gender) {
+            this.gender = gender;
+        }
+
+        public String getRegion() {
+            return region;
+        }
+
+        public void setRegion(String region) {
+            this.region = region;
         }
     }
 }

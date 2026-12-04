@@ -25,6 +25,7 @@ import com.lqr.wechat.db.model.Friend;
 import com.lqr.wechat.manager.BroadcastManager;
 import com.lqr.wechat.model.cache.UserCache;
 import com.lqr.wechat.model.message.DeleteContactMessage;
+import com.lqr.wechat.model.response.GetUserInfoByIdResponse;
 import com.lqr.wechat.ui.base.BaseActivity;
 import com.lqr.wechat.ui.base.BasePresenter;
 import com.lqr.wechat.util.LogUtils;
@@ -109,6 +110,7 @@ public class UserInfoActivity extends BaseActivity {
         Glide.with(this).load(DBManager.getInstance().getPortraitUri(mUserInfo)).centerCrop().into(mIvHeader);
         mTvAccount.setText(UIUtils.getString(R.string.my_chat_account, mUserInfo.getUserId()));
         mTvName.setText(mUserInfo.getName());
+        loadProfile();
 
         if (mFriend == null) {//陌生人
             mBtnCheat.setVisibility(View.GONE);
@@ -134,6 +136,36 @@ public class UserInfoActivity extends BaseActivity {
                 mTvNickName.setVisibility(View.INVISIBLE);
             }
         }
+    }
+
+    /**
+     * 签名、性别、地区不存在本地 UserInfo 里，从服务端拉取后再显示，
+     * 这样查看别人的资料时也能看到对方设置的这几项
+     */
+    private void loadProfile() {
+        ApiRetrofit.getInstance().getUserInfoById(mUserInfo.getUserId())
+                .subscribeOn(Schedulers.io())
+                .observeOn(AndroidSchedulers.mainThread())
+                .subscribe(response -> {
+                    if (isFinishing() || response.getCode() != 200 || response.getResult() == null) {
+                        return;
+                    }
+                    GetUserInfoByIdResponse.ResultEntity result = response.getResult();
+                    String signature = result.getSignature();
+                    mTvSignature.setText(TextUtils.isEmpty(signature) ? UIUtils.getString(R.string.not_fill) : signature);
+                    String region = result.getRegion();
+                    mTvArea.setText(TextUtils.isEmpty(region) ? "" : region);
+                    String gender = result.getGender();
+                    if ("男".equals(gender)) {
+                        mIvGender.setImageResource(R.mipmap.ic_gender_male);
+                        mIvGender.setVisibility(View.VISIBLE);
+                    } else if ("女".equals(gender)) {
+                        mIvGender.setImageResource(R.mipmap.ic_gender_female);
+                        mIvGender.setVisibility(View.VISIBLE);
+                    } else {
+                        mIvGender.setVisibility(View.GONE);
+                    }
+                }, this::loadError);
     }
 
     @Override

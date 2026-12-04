@@ -46,6 +46,8 @@ public class MeFragment extends BaseFragment<IMeFgView, MeFgPresenter> implement
     TextView mTvName;
     @Bind(R.id.tvAccount)
     TextView mTvAccount;
+    @Bind(R.id.tvSignature)
+    TextView mTvSignature;
     @Bind(R.id.ivQRCordCard)
     ImageView mIvQRCordCard;
 
@@ -156,5 +158,10 @@ public class MeFragment extends BaseFragment<IMeFgView, MeFgPresenter> implement
     @Override
     public TextView getTvAccount() {
         return mTvAccount;
+    }
+
+    @Override
+    public TextView getTvSignature() {
+        return mTvSignature;
     }
 }

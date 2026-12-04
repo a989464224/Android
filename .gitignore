@@ -53,3 +53,6 @@ captures/
 .workbuddy/
 # mock 服务器持久化的注册账号数据（含明文密码，不入库）
 mock-server/data.json
+
+# IDE 本地配置
+.vscode/

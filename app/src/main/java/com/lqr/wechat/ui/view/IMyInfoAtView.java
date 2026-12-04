@@ -10,4 +10,10 @@ public interface IMyInfoAtView {
     OptionItemView getOivName();
 
     OptionItemView getOivAccount();
+
+    OptionItemView getOivGender();
+
+    OptionItemView getOivSignature();
+
+    OptionItemView getOivArea();
 }

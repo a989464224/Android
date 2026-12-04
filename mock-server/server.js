@@ -60,11 +60,14 @@ function loadData() {
     } catch (e) {
         console.error('[mock] 读取 data.json 失败:', e.message);
     }
-    // 确保每个用户都有余额字段
+    // 确保每个用户都有余额/签名/性别/地区/头像字段
     for (const phone in db.users) {
-        if (typeof db.users[phone].balance !== 'number') {
-            db.users[phone].balance = 1000;
-        }
+        const u = db.users[phone];
+        if (typeof u.balance !== 'number') u.balance = 1000;
+        if (u.signature === undefined) u.signature = '';
+        if (u.gender === undefined) u.gender = '保密';
+        if (u.region === undefined) u.region = '中国';
+        if (u.portraitUri === undefined) u.portraitUri = '';
     }
 }
 
@@ -133,7 +136,14 @@ function idOf(phoneOrGroupId) {
 
 function userInfoOf(phone) {
     const u = db.users[phone];
-    return u ? { id: u.id, nickname: u.nickname, portraitUri: '' } : null;
+    return u ? {
+        id: u.id,
+        nickname: u.nickname,
+        portraitUri: u.portraitUri || '',
+        signature: u.signature || '',
+        gender: u.gender || '保密',
+        region: u.region || '中国',
+    } : null;
 }
 
 // 把一条 friendship 记录转成"某个用户视角"的响应项
@@ -426,6 +436,32 @@ function handlePost(req, res, path, body) {
         images[id] = base64;
         console.log(`[mock] 上传图片 ${id}（约 ${Math.round(base64.length * 3 / 4 / 1024)}KB）`);
         return ok(res, { url: 'http://127.0.0.1:8080/image/' + id });
+    }
+
+    // 更新个人信息（签名/性别/地区）
+    if (path === '/user/update_profile') {
+        const me = currentPhone(req);
+        if (!me) return fail(res, 401);
+        const u = db.users[me];
+        if (!u) return fail(res, 1004);
+        if (body.signature !== undefined) u.signature = body.signature;
+        if (body.gender !== undefined) u.gender = body.gender;
+        if (body.region !== undefined) u.region = body.region;
+        saveData();
+        console.log(`[mock] ${me} 更新个人信息：签名=${u.signature} 性别=${u.gender} 地区=${u.region}`);
+        return ok(res, {});
+    }
+
+    // 设置头像
+    if (path === '/user/set_portrait_uri') {
+        const me = currentPhone(req);
+        if (!me) return fail(res, 401);
+        const u = db.users[me];
+        if (!u) return fail(res, 1004);
+        u.portraitUri = body.portraitUri || '';
+        saveData();
+        console.log(`[mock] ${me} 更新头像：${u.portraitUri}`);
+        return ok(res, {});
     }
 
     // 发红包（普通红包：每人固定金额）

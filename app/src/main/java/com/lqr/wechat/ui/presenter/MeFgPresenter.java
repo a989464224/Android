@@ -50,6 +50,11 @@ public class MeFgPresenter extends BasePresenter<IMeFgView> {
                             }
 
                             DBManager.getInstance().saveOrUpdateFriend(new Friend(mUserInfo.getUserId(), mUserInfo.getName(), mUserInfo.getPortraitUri().toString()));
+                            // 显示个性签名
+                            if (getView().getTvSignature() != null) {
+                                String signature = result.getSignature();
+                                getView().getTvSignature().setText(TextUtils.isEmpty(signature) ? "" : signature);
+                            }
                             fillView();
                         }
                     }, this::loadError);

@@ -30,6 +30,7 @@ import com.lqr.wechat.model.response.QiNiuTokenResponse;
 import com.lqr.wechat.model.response.RedPacketInfoResponse;
 import com.lqr.wechat.model.response.RedPacketOpenResponse;
 import com.lqr.wechat.model.response.RedPacketSendResponse;
+import com.lqr.wechat.model.response.UpdateProfileResponse;
 import com.lqr.wechat.model.response.WalletBalanceResponse;
 import com.lqr.wechat.model.response.QuitGroupResponse;
 import com.lqr.wechat.model.response.RegisterResponse;
@@ -262,5 +263,9 @@ public interface MyApi {
     //红包状态
     @GET("redpacket/{id}")
     Observable<RedPacketInfoResponse> getRedPacketInfo(@Path("id") String id);
+
+    //更新个人信息（签名/性别/地区）
+    @POST("user/update_profile")
+    Observable<UpdateProfileResponse> updateProfile(@Body RequestBody body);
 
 }

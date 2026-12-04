@@ -25,6 +25,7 @@ import com.lqr.wechat.model.request.RechargeRequest;
 import com.lqr.wechat.model.request.RedPacketOpenRequest;
 import com.lqr.wechat.model.request.RedPacketSendRequest;
 import com.lqr.wechat.model.request.SendMessageRequest;
+import com.lqr.wechat.model.request.UpdateProfileRequest;
 import com.lqr.wechat.model.request.SetFriendDisplayNameRequest;
 import com.lqr.wechat.model.request.SetGroupDisplayNameRequest;
 import com.lqr.wechat.model.request.SetGroupNameRequest;
@@ -65,6 +66,7 @@ import com.lqr.wechat.model.response.MessageSendResponse;
 import com.lqr.wechat.model.response.RedPacketInfoResponse;
 import com.lqr.wechat.model.response.RedPacketOpenResponse;
 import com.lqr.wechat.model.response.RedPacketSendResponse;
+import com.lqr.wechat.model.response.UpdateProfileResponse;
 import com.lqr.wechat.model.response.WalletBalanceResponse;
 import com.lqr.wechat.model.response.SendCodeResponse;
 import com.lqr.wechat.model.response.SetFriendDisplayNameResponse;
@@ -344,6 +346,11 @@ public class ApiRetrofit extends BaseApiRetrofit {
     //红包状态
     public Observable<RedPacketInfoResponse> getRedPacketInfo(String redPacketId) {
         return mApi.getRedPacketInfo(redPacketId);
+    }
+
+    //更新个人信息（签名/性别/地区）
+    public Observable<UpdateProfileResponse> updateProfile(String signature, String gender, String region) {
+        return mApi.updateProfile(getRequestBody(new UpdateProfileRequest(signature, gender, region)));
     }
 
     //拉取历史消息
