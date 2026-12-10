@@ -60,6 +60,7 @@ import com.lqr.wechat.model.response.RegisterResponse;
 import com.lqr.wechat.model.response.RemoveFromBlackListResponse;
 import com.lqr.wechat.model.response.RestPasswordResponse;
 import com.lqr.wechat.model.response.ConversationListResponse;
+import com.lqr.wechat.model.response.MarkReadResponse;
 import com.lqr.wechat.model.response.MessageHistoryResponse;
 import com.lqr.wechat.model.response.ImageUploadResponse;
 import com.lqr.wechat.model.response.MessageSendResponse;
@@ -361,6 +362,21 @@ public class ApiRetrofit extends BaseApiRetrofit {
     //会话列表
     public Observable<ConversationListResponse> getConversationList() {
         return mApi.getConversationList();
+    }
+
+    //标记会话已读
+    public Observable<MarkReadResponse> markRead(String toId) {
+        return mApi.markRead(getRequestBody(new com.lqr.wechat.model.request.SendMessageRequest(toId, "")));
+    }
+
+    //撤回消息
+    public Observable<MarkReadResponse> recallMessage(int messageId) {
+        return mApi.recallMessage(getRequestBody(new com.lqr.wechat.model.request.MessageIdRequest(messageId)));
+    }
+
+    //删除消息（仅自己不可见）
+    public Observable<MarkReadResponse> deleteMessage(int messageId) {
+        return mApi.deleteMessage(getRequestBody(new com.lqr.wechat.model.request.MessageIdRequest(messageId)));
     }
 
 }

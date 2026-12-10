@@ -13,15 +13,17 @@
  *
  * 用法：
  *   node mock-server/server.js
- *   adb reverse tcp:8080 tcp:8080
+ *   adb reverse tcp:8081 tcp:8081
  *
  * 预置演示账号：13800138000 / 123456（昵称「演示用户」）。
  */
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
+// handleGet/handlePost 的参数也叫 path，文件操作统一用 fsPath 避免被遮蔽
+const fsPath = require('path');
 
-const PORT = 8080;
+const PORT = 8081;
 const FIXED_CODE = '123456';
 const DATA_FILE = path.join(__dirname, 'data.json');
 
@@ -32,12 +34,15 @@ let db = {
     messages: [],         // { id, fromId, toId, content, sentTime }
     groups: {},           // groupId -> { id, name, members:[phone], creator: phone }
     redPackets: {},       // id -> { id, senderPhone, toId, perAmount, count, remainingCount, message, opened:{phone:amount} }
+    readMarks: {},        // phone -> { peerId(phone 或 group_x): lastReadMessageId }，用于未读数
 };
 let nextMessageId = 1;
 let nextGroupId = 1;
 let nextRedPacketId = 1;
 
-// 图片存储（内存，不持久化，避免 data.json 膨胀）
+// 图片存储：base64 落盘到 images/ 目录（不放 data.json，避免它膨胀），
+// 服务重启后从磁盘恢复，头像/图片不会再丢。
+const IMAGE_DIR = path.join(__dirname, 'images');
 const images = {};  // id -> base64 string
 let nextImageId = 1;
 
@@ -53,6 +58,7 @@ function loadData() {
             if (data.messages) db.messages = data.messages;
             if (data.groups) db.groups = data.groups;
             if (data.redPackets) db.redPackets = data.redPackets;
+            if (data.readMarks) db.readMarks = data.readMarks;
             if (data.nextMessageId) nextMessageId = data.nextMessageId;
             if (data.nextGroupId) nextGroupId = data.nextGroupId;
             if (data.nextRedPacketId) nextRedPacketId = data.nextRedPacketId;
@@ -82,7 +88,38 @@ function saveData() {
     }
 }
 
+// 从磁盘恢复已上传的图片（base64 文本）
+function loadImages() {
+    try {
+        if (!fs.existsSync(IMAGE_DIR)) {
+            fs.mkdirSync(IMAGE_DIR, { recursive: true });
+            return;
+        }
+        for (const file of fs.readdirSync(IMAGE_DIR)) {
+            if (!/^img_\d+\.jpg$/.test(file)) continue;
+            const id = file.slice(0, -4);
+            images[id] = fs.readFileSync(fsPath.join(IMAGE_DIR, file), 'utf8');
+            const n = parseInt(id.slice(4), 10);
+            if (n >= nextImageId) nextImageId = n + 1;
+        }
+        // data.json 里可能还引用着已经丢失的图片（服务曾把图片只存内存）。
+        // 把这些编号也算进去，避免新上传复用了旧头像的 id 导致串图。
+        if (fs.existsSync(DATA_FILE)) {
+            const raw = fs.readFileSync(DATA_FILE, 'utf8');
+            const re = /\/image\/img_(\d+)/g;
+            let m;
+            while ((m = re.exec(raw)) !== null) {
+                const n = parseInt(m[1], 10);
+                if (n >= nextImageId) nextImageId = n + 1;
+            }
+        }
+    } catch (e) {
+        console.error('[mock] 读取图片目录失败:', e.message);
+    }
+}
+
 loadData();
+loadImages();
 // 确保演示账号存在
 if (!db.users['13800138000']) {
     db.users['13800138000'] = { id: 'mock_13800138000', password: '123456', nickname: '演示用户', balance: 1000 };
@@ -92,8 +129,15 @@ if (!db.users['13800138000']) {
 // ============ 工具 ============
 function sendJson(res, code, body, headers) {
     const h = Object.assign({ 'Content-Type': 'application/json; charset=utf-8' }, headers || {});
+    let text = JSON.stringify(body);
+    // 图片 URL 动态改写为本次请求的 host:无论用 127.0.0.1(USB)还是局域网 IP 访问,
+    // 返回的头像/图片地址都指向同一来源,换网络不用改 data.json。
+    const host = res._reqHost;
+    if (host) {
+        text = text.replace(/https?:\/\/[^\/"]+:8081\/image\//g, 'http://' + host + '/image/');
+    }
     res.writeHead(code, h);
-    res.end(JSON.stringify(body));
+    res.end(text);
 }
 
 function ok(res, result, headers) {
@@ -277,18 +321,23 @@ function handleGet(req, res, path, query) {
             .filter(msg => isGroup
                 ? (msg.toId === toPhone)
                 : ((msg.fromId === me && msg.toId === toPhone) || (msg.fromId === toPhone && msg.toId === me)))
+            // 删除是"仅自己不可见"：按用户隐藏，不影响对方
+            .filter(msg => !(msg.deletedBy && msg.deletedBy.indexOf(me) >= 0))
             .sort((a, b) => a.id - b.id)
             .map(msg => ({
                 id: msg.id,
                 fromId: idOf(msg.fromId),
                 toId: idOf(msg.toId),
-                type: msg.type || 'text',
+                type: msg.recalled ? 'recall' : (msg.type || 'text'),
+                recalled: !!msg.recalled,
                 content: msg.content,
                 lat: msg.lat,
                 lng: msg.lng,
                 poi: msg.poi,
                 imgUrl: msg.imgUrl,
                 redPacketId: msg.redPacketId,
+                operatorId: msg.recalledBy ? idOf(msg.recalledBy) : '',
+                recallTime: msg.recallTime || 0,
                 sentTime: msg.sentTime,
             }));
         return ok(res, list);
@@ -300,6 +349,8 @@ function handleGet(req, res, path, query) {
         if (!me) return fail(res, 401);
         const map = {};
         for (const msg of db.messages) {
+            // 删除是"仅自己不可见"：会话列表也要跳过自己删掉的消息
+            if (msg.deletedBy && msg.deletedBy.indexOf(me) >= 0) continue;
             let other = null;
             if (msg.toId.startsWith('group_')) {
                 const g = db.groups[msg.toId];
@@ -309,12 +360,27 @@ function handleGet(req, res, path, query) {
                 if (msg.fromId !== me && msg.toId !== me) continue;
                 other = msg.fromId === me ? msg.toId : msg.fromId;
             }
-            if (!map[other] || msg.id > map[other].messageId) {
+            if (!map[other]) {
+                map[other] = { targetId: idOf(other), lastContent: '', sentTime: 0, messageId: 0, unread: 0 };
+            }
+            // 最后一条消息内容/时间
+            if (msg.id > map[other].messageId) {
                 let lastContent = msg.content;
-                if (msg.type === 'location') lastContent = '[位置]';
+                if (msg.recalled) {
+                    const recalledByPhone = String(msg.recalledBy || '').replace(/^mock_/, '');
+                    const who = msg.recalledBy === me ? '你' : (userInfoOf(recalledByPhone).nickname || '对方');
+                    lastContent = who + '撤回了一条消息';
+                } else if (msg.type === 'location') lastContent = '[位置]';
                 else if (msg.type === 'image') lastContent = '[图片]';
                 else if (msg.type === 'redpacket') lastContent = '[红包]';
-                map[other] = { targetId: idOf(other), lastContent: lastContent, sentTime: msg.sentTime, messageId: msg.id };
+                map[other].lastContent = lastContent;
+                map[other].sentTime = msg.sentTime;
+                map[other].messageId = msg.id;
+            }
+            // 未读：别人发的、且 id 大于我对该会话的已读水位
+            if (msg.fromId !== me) {
+                const readId = (db.readMarks[me] && db.readMarks[me][other]) || 0;
+                if (msg.id > readId) map[other].unread++;
             }
         }
         const list = Object.values(map).sort((a, b) => b.messageId - a.messageId);
@@ -434,8 +500,14 @@ function handlePost(req, res, path, body) {
         if (!base64) return fail(res, 1006);
         const id = 'img_' + (nextImageId++);
         images[id] = base64;
+        try {
+            if (!fs.existsSync(IMAGE_DIR)) fs.mkdirSync(IMAGE_DIR, { recursive: true });
+            fs.writeFileSync(fsPath.join(IMAGE_DIR, id + '.jpg'), base64, 'utf8');
+        } catch (e) {
+            console.error('[mock] 保存图片失败:', e.message);
+        }
         console.log(`[mock] 上传图片 ${id}（约 ${Math.round(base64.length * 3 / 4 / 1024)}KB）`);
-        return ok(res, { url: 'http://127.0.0.1:8080/image/' + id });
+        return ok(res, { url: 'http://' + (req.headers.host || '127.0.0.1:8081') + '/image/' + id });
     }
 
     // 更新个人信息（签名/性别/地区）
@@ -554,6 +626,61 @@ function handlePost(req, res, path, body) {
         });
     }
 
+    // 标记会话已读：把当前用户对该会话的已读水位推到最新消息 id
+    if (path === '/message/mark_read') {
+        const me = currentPhone(req);
+        if (!me) return fail(res, 401);
+        const peerId = phoneOf(body.toId || '');
+        if (!peerId) return fail(res, 1006);
+        let maxId = 0;
+        for (const msg of db.messages) {
+            const isGroup = peerId.startsWith('group_');
+            const match = isGroup
+                ? (msg.toId === peerId)
+                : ((msg.fromId === me && msg.toId === peerId) || (msg.fromId === peerId && msg.toId === me));
+            if (match && msg.id > maxId) maxId = msg.id;
+        }
+        if (!db.readMarks[me]) db.readMarks[me] = {};
+        // 只前进不后退
+        if (maxId > (db.readMarks[me][peerId] || 0)) {
+            db.readMarks[me][peerId] = maxId;
+            saveData();
+        }
+        return ok(res, {});
+    }
+
+    // 撤回消息：双方都看到"XX撤回了一条消息"（原消息不真删，标记为 recall）
+    if (path === '/message/recall') {
+        const me = currentPhone(req);
+        if (!me) return fail(res, 401);
+        const msg = db.messages.find(m => m.id === Number(body.messageId));
+        if (!msg) return fail(res, 1004);
+        // 只能撤回自己发的
+        if (msg.fromId !== me) return fail(res, 1005);
+        if (msg.recalled) return fail(res, 1010); // 已撤回
+        msg.recalled = true;
+        msg.recalledBy = me;
+        msg.recallTime = Date.now();
+        saveData();
+        console.log(`[mock] ${me} 撤回消息 ${msg.id}`);
+        return ok(res, {});
+    }
+
+    // 删除消息：仅自己不可见，不影响对方（融云 deleteMessages 的语义）
+    if (path === '/message/delete') {
+        const me = currentPhone(req);
+        if (!me) return fail(res, 401);
+        const msg = db.messages.find(m => m.id === Number(body.messageId));
+        if (!msg) return fail(res, 1004);
+        if (!msg.deletedBy) msg.deletedBy = [];
+        if (msg.deletedBy.indexOf(me) < 0) {
+            msg.deletedBy.push(me);
+            saveData();
+        }
+        console.log(`[mock] ${me} 删除消息 ${msg.id}（仅自己不可见）`);
+        return ok(res, {});
+    }
+
     return ok(res, {});
 }
 
@@ -561,12 +688,21 @@ const server = http.createServer((req, res) => {
     const method = req.method;
     const url = new URL(req.url, 'http://localhost');
     const path = url.pathname;
+    res._reqHost = req.headers.host || '127.0.0.1:8081';
     console.log(`[mock] ${method} ${path}`);
 
     // 图片回传（二进制，不走 JSON）
     if (method === 'GET' && path.startsWith('/image/')) {
         const id = path.slice('/image/'.length);
-        const img = images[id];
+        let img = images[id];
+        // 内存没有则从磁盘补读（防御路径穿越：只允许 img_数字）
+        if (!img && /^img_\d+$/.test(id)) {
+            const file = fsPath.join(IMAGE_DIR, id + '.jpg');
+            if (fs.existsSync(file)) {
+                img = fs.readFileSync(file, 'utf8');
+                images[id] = img;
+            }
+        }
         if (img) {
             res.writeHead(200, { 'Content-Type': 'image/jpeg' });
             res.end(Buffer.from(img, 'base64'));
@@ -589,8 +725,8 @@ const server = http.createServer((req, res) => {
     }
 });
 
-server.listen(PORT, () => {
-    console.log(`Mock server running at http://127.0.0.1:${PORT}/`);
+server.listen(PORT, '0.0.0.0', () => {
+    console.log(`Mock server running at http://0.0.0.0:${PORT}/  (局域网可访问)`);
     console.log(`账号数: ${Object.keys(db.users).length}，好友关系: ${db.friendships.length}，消息: ${db.messages.length}`);
     console.log(`数据文件: ${DATA_FILE}`);
     console.log(`预置演示账号: 13800138000 / 123456`);

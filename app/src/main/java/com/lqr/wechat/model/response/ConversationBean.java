@@ -8,6 +8,7 @@ public class ConversationBean {
     private String lastContent;
     private long sentTime;
     private int messageId;
+    private int unread;
 
     public String getTargetId() {
         return targetId;
@@ -39,5 +40,13 @@ public class ConversationBean {
 
     public void setMessageId(int messageId) {
         this.messageId = messageId;
+    }
+
+    public int getUnread() {
+        return unread;
+    }
+
+    public void setUnread(int unread) {
+        this.unread = unread;
     }
 }

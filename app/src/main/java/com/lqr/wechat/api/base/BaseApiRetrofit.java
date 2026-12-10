@@ -6,6 +6,7 @@ import com.lqr.wechat.api.base.persistentcookiejar.PersistentCookieJar;
 import com.lqr.wechat.api.base.persistentcookiejar.cache.SetCookieCache;
 import com.lqr.wechat.api.base.persistentcookiejar.persistence.SharedPrefsCookiePersistor;
 import com.lqr.wechat.app.MyApp;
+import com.lqr.wechat.model.cache.UserCache;
 import com.lqr.wechat.util.LogUtils;
 import com.lqr.wechat.util.NetUtils;
 
@@ -97,16 +98,17 @@ public class BaseApiRetrofit {
 
     //header配置
     Interceptor REWRITE_HEADER_CONTROL_INTERCEPTOR = chain -> {
-        Request request = chain.request()
-                .newBuilder()
-                .addHeader("Content-Type", "application/json")
-//                .addHeader("Content-Type", "application/json; charset=utf-8")
-//                .addHeader("Accept-Encoding", "gzip, deflate")
-//                .addHeader("Connection", "keep-alive")
-//                .addHeader("Accept", "*/*")
-//                .addHeader("Cookie", "add cookies here")
-                .build();
-        return chain.proceed(request);
+        Request original = chain.request();
+        Request.Builder builder = original.newBuilder()
+                .addHeader("Content-Type", "application/json");
+        // CookieJar 按域名保存登录态。从 127.0.0.1(USB reverse) 切到局域网 IP 后，
+        // 旧 Cookie 不会随新 host 发出，mock 会返回 401 并在首页弹「加载失败」。
+        // 这里用本地已登录手机号兜底，换网络/换 IP 无需重新登录。
+        String phone = UserCache.getPhone();
+        if (phone != null && !phone.isEmpty() && original.header("Cookie") == null) {
+            builder.header("Cookie", "uid=" + phone);
+        }
+        return chain.proceed(builder.build());
     };
 
     //Offline: accept a stale cached response instead of failing right away

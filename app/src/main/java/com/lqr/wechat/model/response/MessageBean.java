@@ -15,6 +15,9 @@ public class MessageBean {
     private String imgUrl;
     private String redPacketId;
     private long sentTime;
+    private boolean recalled;
+    private String operatorId;
+    private long recallTime;
 
     public int getId() {
         return id;
@@ -102,5 +105,29 @@ public class MessageBean {
 
     public void setSentTime(long sentTime) {
         this.sentTime = sentTime;
+    }
+
+    public boolean isRecalled() {
+        return recalled;
+    }
+
+    public void setRecalled(boolean recalled) {
+        this.recalled = recalled;
+    }
+
+    public String getOperatorId() {
+        return operatorId;
+    }
+
+    public void setOperatorId(String operatorId) {
+        this.operatorId = operatorId;
+    }
+
+    public long getRecallTime() {
+        return recallTime;
+    }
+
+    public void setRecallTime(long recallTime) {
+        this.recallTime = recallTime;
     }
 }

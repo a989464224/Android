@@ -31,6 +31,8 @@ public class AppConst {
     public static final String CHANGE_INFO_FOR_ME = "change_info_for_me";
     public static final String CHANGE_INFO_FOR_CHANGE_NAME = "change_info_for_change_name";
     public static final String CHANGE_INFO_FOR_USER_INFO = "change_info_for_user_info";
+    //头像变更（好友/群成员）
+    public static final String UPDATE_AVATAR = "update_avatar";
     //会话
     public static final String UPDATE_CONVERSATIONS = "update_conversations";
     public static final String UPDATE_CURRENT_SESSION = "update_current_session";

@@ -4,6 +4,8 @@ import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.graphics.Color;
+import android.os.Handler;
+import android.os.Looper;
 import androidx.viewpager.widget.ViewPager;
 import android.view.Gravity;
 import android.view.View;
@@ -13,7 +15,12 @@ import android.widget.PopupWindow;
 import android.widget.TextView;
 
 import com.lqr.wechat.R;
+import com.lqr.wechat.api.ApiRetrofit;
 import com.lqr.wechat.app.AppConst;
+import com.lqr.wechat.db.DBManager;
+import com.lqr.wechat.model.response.ConversationBean;
+import com.lqr.wechat.model.response.ConversationListResponse;
+import com.lqr.wechat.model.response.UserRelationshipResponse;
 import com.lqr.wechat.manager.BroadcastManager;
 import com.lqr.wechat.ui.adapter.CommonFragmentPagerAdapter;
 import com.lqr.wechat.ui.base.BaseActivity;
@@ -28,10 +35,114 @@ import java.util.ArrayList;
 import java.util.List;
 
 import butterknife.Bind;
+import rx.android.schedulers.AndroidSchedulers;
+import rx.schedulers.Schedulers;
 
 public class MainActivity extends BaseActivity<IMainAtView, MainAtPresenter> implements ViewPager.OnPageChangeListener, IMainAtView {
 
     private List<BaseFragment> mFragmentList = new ArrayList<>(4);
+
+    // 全局会话轮询：让停在主界面的设备也能实时收到新消息/红点
+    private final Handler mConversationHandler = new Handler(Looper.getMainLooper());
+    private String mLastConversationFingerprint;
+    private int mProfileSyncTick;
+    private final Runnable mConversationPollingRunnable = new Runnable() {
+        @Override
+        public void run() {
+            pollConversations();
+            // 每 4 轮（约 12 秒）同步一次好友资料（头像/昵称），让对方改头像后能刷新过来
+            if (++mProfileSyncTick % 4 == 0) {
+                syncFriendProfiles();
+            }
+            mConversationHandler.postDelayed(this, 3000);
+        }
+    };
+
+    private void startConversationPolling() {
+        mConversationHandler.removeCallbacks(mConversationPollingRunnable);
+        mConversationHandler.post(mConversationPollingRunnable);
+    }
+
+    private void stopConversationPolling() {
+        mConversationHandler.removeCallbacks(mConversationPollingRunnable);
+    }
+
+    private void pollConversations() {
+        ApiRetrofit.getInstance().getConversationList()
+                .subscribeOn(Schedulers.io())
+                .observeOn(AndroidSchedulers.mainThread())
+                .subscribe(response -> {
+                    if (response == null || response.getCode() != 200) return;
+                    List<ConversationBean> beans = response.getResult();
+                    StringBuilder fp = new StringBuilder();
+                    if (beans != null) {
+                        for (ConversationBean bean : beans) {
+                            fp.append(bean.getTargetId()).append(':')
+                                    .append(bean.getMessageId()).append(':')
+                                    .append(bean.getUnread()).append('|');
+                        }
+                    }
+                    String fingerprint = fp.toString();
+                    if (!fingerprint.equals(mLastConversationFingerprint)) {
+                        mLastConversationFingerprint = fingerprint;
+                        BroadcastManager.getInstance(this).sendBroadcast(AppConst.UPDATE_CONVERSATIONS);
+                    }
+                }, throwable -> { /* 轮询失败静默，下一轮继续 */ });
+    }
+
+    // 从服务端拉取好友最新资料（头像/昵称），有变化则更新本地库并通知各页面刷新
+    private void syncFriendProfiles() {
+        ApiRetrofit.getInstance().getAllUserRelationship()
+                .subscribeOn(Schedulers.io())
+                .observeOn(AndroidSchedulers.mainThread())
+                .subscribe(response -> {
+                    if (response != null && response.getCode() == 200) {
+                        List<UserRelationshipResponse.ResultEntity> list = response.getResult();
+                        boolean changed = DBManager.getInstance().syncFriendProfiles(list);
+                        if (changed) {
+                            BroadcastManager.getInstance(this).sendBroadcast(AppConst.UPDATE_CONVERSATIONS);
+                            BroadcastManager.getInstance(this).sendBroadcast(AppConst.UPDATE_FRIEND);
+                            BroadcastManager.getInstance(this).sendBroadcast(AppConst.UPDATE_AVATAR);
+                        }
+                    }
+                    // 再同步群成员头像（九宫格 / 聊天页）
+                    syncGroupMemberProfiles();
+                }, throwable -> syncGroupMemberProfiles());
+    }
+
+    // 拉取所有群及其成员，增量同步群成员头像
+    private void syncGroupMemberProfiles() {
+        ApiRetrofit.getInstance().getGroups()
+                .subscribeOn(Schedulers.io())
+                .observeOn(AndroidSchedulers.mainThread())
+                .subscribe(groupResp -> {
+                    if (groupResp == null || groupResp.getCode() != 200 || groupResp.getResult() == null) return;
+                    final boolean[] anyChanged = {false};
+                    rx.Observable.from(groupResp.getResult())
+                            .concatMap(entity -> {
+                                String groupId = entity.getGroup() == null ? null : entity.getGroup().getId();
+                                if (groupId == null) return rx.Observable.just(false);
+                                return ApiRetrofit.getInstance().getGroupMember(groupId)
+                                        .map(memberResp -> {
+                                            if (memberResp != null && memberResp.getCode() == 200) {
+                                                return DBManager.getInstance().syncGroupMemberProfiles(memberResp.getResult());
+                                            }
+                                            return false;
+                                        })
+                                        .onErrorReturn(e -> false)
+                                        .subscribeOn(Schedulers.io());
+                            })
+                            .observeOn(AndroidSchedulers.mainThread())
+                            .subscribe(changed -> { if (changed) anyChanged[0] = true; },
+                                    throwable -> {},
+                                    () -> {
+                                        if (anyChanged[0]) {
+                                            BroadcastManager.getInstance(this).sendBroadcast(AppConst.UPDATE_AVATAR);
+                                            BroadcastManager.getInstance(this).sendBroadcast(AppConst.UPDATE_CONVERSATIONS);
+                                        }
+                                    });
+                }, throwable -> { /* 同步失败静默 */ });
+    }
 
     @Bind(R.id.ibAddMenu)
     ImageButton mIbAddMenu;
@@ -153,8 +264,21 @@ public class MainActivity extends BaseActivity<IMainAtView, MainAtPresenter> imp
     }
 
     @Override
+    protected void onResume() {
+        super.onResume();
+        startConversationPolling();
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        stopConversationPolling();
+    }
+
+    @Override
     protected void onDestroy() {
         super.onDestroy();
+        stopConversationPolling();
         unRegisterBR();
     }
 

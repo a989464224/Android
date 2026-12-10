@@ -372,6 +372,39 @@ public class DBManager {
             DataSupport.saveAll(friends);
     }
 
+    /**
+     * 增量同步好友头像/昵称：只更新与本地不同的字段，避免覆盖备注名等本地数据。
+     * 用于全局轮询时同步对方设备刚改过的头像。
+     * @return 是否有字段发生变化
+     */
+    public synchronized boolean syncFriendProfiles(List<UserRelationshipResponse.ResultEntity> list) {
+        boolean changed = false;
+        if (list == null) return false;
+        for (UserRelationshipResponse.ResultEntity entity : list) {
+            if (entity.getStatus() != 20 || entity.getUser() == null) continue; // 仅已是好友
+            String id = entity.getUser().getId();
+            Friend friend = getFriendById(id);
+            if (friend == null) continue;
+            boolean friendChanged = false;
+            String remotePortrait = entity.getUser().getPortraitUri();
+            if (!TextUtils.isEmpty(remotePortrait) && !remotePortrait.equals(friend.getPortraitUri())) {
+                friend.setPortraitUri(remotePortrait);
+                friendChanged = true;
+            }
+            String remoteName = entity.getUser().getNickname();
+            if (!TextUtils.isEmpty(remoteName) && !remoteName.equals(friend.getName()) && !friend.isExitsDisplayName()) {
+                friend.setName(remoteName);
+                friendChanged = true;
+            }
+            if (friendChanged) {
+                friend.saveOrUpdate("userid = ?", friend.getUserId());
+                if (mUserInfoCache != null) mUserInfoCache.remove(friend.getUserId());
+                changed = true;
+            }
+        }
+        return changed;
+    }
+
     public synchronized void deleteFriends() {
         List<Friend> friends = getFriends();
         for (Friend friend : friends) {
@@ -457,6 +490,39 @@ public class DBManager {
         ContentValues values = new ContentValues();
         values.put("portraituri", portraitUri);
         DataSupport.updateAll(GroupMember.class, values, "userid = ?", userId);
+    }
+
+    /**
+     * 增量同步群成员头像：服务端返回的成员头像与本地不同则更新 DB 并清缓存。
+     * 用于全局轮询时同步对方设备刚改过的头像（九宫格/聊天页头像）。
+     * @return 是否有头像发生变化
+     */
+    public synchronized boolean syncGroupMemberProfiles(List<GetGroupMemberResponse.ResultEntity> list) {
+        boolean changed = false;
+        if (list == null) return false;
+        for (GetGroupMemberResponse.ResultEntity entity : list) {
+            if (entity == null || entity.getUser() == null) continue;
+            String id = entity.getUser().getId();
+            String remotePortrait = entity.getUser().getPortraitUri();
+            if (TextUtils.isEmpty(remotePortrait)) continue;
+            List<GroupMember> locals = getGroupMembersWithUserId(id);
+            if (locals == null || locals.isEmpty()) continue;
+            boolean memberChanged = false;
+            for (GroupMember local : locals) {
+                if (!remotePortrait.equals(local.getPortraitUri())) {
+                    memberChanged = true;
+                    break;
+                }
+            }
+            if (memberChanged) {
+                ContentValues values = new ContentValues();
+                values.put("portraituri", remotePortrait);
+                DataSupport.updateAll(GroupMember.class, values, "userid = ?", id);
+                if (mUserInfoCache != null) mUserInfoCache.remove(id);
+                changed = true;
+            }
+        }
+        return changed;
     }
 
     public synchronized List<GroupMember> getGroupMembers(String groupId) {

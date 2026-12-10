@@ -41,9 +41,12 @@ import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 import io.rong.imlib.IRongCallback;
+import io.rong.imlib.MessageTag;
 import io.rong.imlib.RongIMClient;
 import io.rong.imlib.model.Conversation;
 import io.rong.imlib.model.Message;
@@ -208,47 +211,37 @@ public class SessionAtPresenter extends BaseFragmentPresenter<ISessionAtView> {
                     tvReCall.setVisibility(View.GONE);
                 }
 
-                tvReCall.setOnClickListener(v -> RongIMClient.getInstance().recallMessage(message, "", new RongIMClient.ResultCallback<RecallNotificationMessage>() {
-                    @Override
-                    public void onSuccess(RecallNotificationMessage recallNotificationMessage) {
-                        UIUtils.postTaskSafely(() -> {
-                            recallMessageAndInsertMessage(recallNotificationMessage, position);
-                            mSessionMenuDialog.dismiss();
-                            mSessionMenuDialog = null;
-                            UIUtils.showToast(UIUtils.getString(R.string.recall_success));
-                        });
-                    }
-
-                    @Override
-                    public void onError(RongIMClient.ErrorCode errorCode) {
-                        UIUtils.postTaskSafely(() -> {
-                            mSessionMenuDialog.dismiss();
-                            mSessionMenuDialog = null;
-                            UIUtils.showToast(UIUtils.getString(R.string.recall_fail) + ":" + errorCode.getValue());
-                        });
-                    }
-                }));
-                tvDelete.setOnClickListener(v -> RongIMClient.getInstance().deleteMessages(new int[]{message.getMessageId()}, new RongIMClient.ResultCallback<Boolean>() {
-                    @Override
-                    public void onSuccess(Boolean aBoolean) {
-                        UIUtils.postTaskSafely(() -> {
-                            mSessionMenuDialog.dismiss();
-                            mSessionMenuDialog = null;
-                            mData.remove(position);
-                            mAdapter.notifyDataSetChangedWrapper();
-                            UIUtils.showToast(UIUtils.getString(R.string.delete_success));
-                        });
-                    }
-
-                    @Override
-                    public void onError(RongIMClient.ErrorCode errorCode) {
-                        UIUtils.postTaskSafely(() -> {
-                            mSessionMenuDialog.dismiss();
-                            mSessionMenuDialog = null;
-                            UIUtils.showToast(UIUtils.getString(R.string.delete_fail) + ":" + errorCode.getValue());
-                        });
-                    }
-                }));
+                tvReCall.setOnClickListener(v -> {
+                    dismissSessionMenu();
+                    ApiRetrofit.getInstance().recallMessage(message.getMessageId())
+                            .subscribeOn(Schedulers.io())
+                            .observeOn(AndroidSchedulers.mainThread())
+                            .subscribe(response -> {
+                                if (response != null && response.getCode() == 200) {
+                                    // 服务端已标记为撤回，直接重载历史：撤回提示 messageId 正确，
+                                    // 且与"重新进入页面"走同一路径，避免本地构造提示丢失 id 导致轮询重复追加原消息
+                                    getLocalHistoryMessage();
+                                    UIUtils.showToast(UIUtils.getString(R.string.recall_success));
+                                } else {
+                                    UIUtils.showToast(UIUtils.getString(R.string.recall_fail));
+                                }
+                            }, throwable -> UIUtils.showToast(UIUtils.getString(R.string.recall_fail)));
+                });
+                tvDelete.setOnClickListener(v -> {
+                    dismissSessionMenu();
+                    ApiRetrofit.getInstance().deleteMessage(message.getMessageId())
+                            .subscribeOn(Schedulers.io())
+                            .observeOn(AndroidSchedulers.mainThread())
+                            .subscribe(response -> {
+                                if (response != null && response.getCode() == 200) {
+                                    mData.remove(position);
+                                    mAdapter.notifyDataSetChangedWrapper();
+                                    UIUtils.showToast(UIUtils.getString(R.string.delete_success));
+                                } else {
+                                    UIUtils.showToast(UIUtils.getString(R.string.delete_fail));
+                                }
+                            }, throwable -> UIUtils.showToast(UIUtils.getString(R.string.delete_fail)));
+                });
                 mSessionMenuDialog.show();
                 return false;
             });
@@ -257,6 +250,13 @@ public class SessionAtPresenter extends BaseFragmentPresenter<ISessionAtView> {
             mAdapter.notifyDataSetChangedWrapper();
             if (getView() != null && getView().getRvMsg() != null)
                 rvMoveToBottom();
+        }
+    }
+
+    private void dismissSessionMenu() {
+        if (mSessionMenuDialog != null) {
+            mSessionMenuDialog.dismiss();
+            mSessionMenuDialog = null;
         }
     }
 
@@ -323,6 +323,20 @@ public class SessionAtPresenter extends BaseFragmentPresenter<ISessionAtView> {
      * 把 mock 返回的消息转成融云的 Message（复用现有 SessionAdapter）
      */
     private Message toMessage(MessageBean bean) {
+        // 撤回消息：沿用融云的 RecallNotificationMessage，复用现有 UI 渲染
+        // 同时兼容 recalled 布尔字段和 type=="recall"（服务端不同版本两种都可能）
+        if (bean.isRecalled() || "recall".equals(bean.getType())) {
+            String operatorId = bean.getOperatorId() == null ? bean.getFromId() : bean.getOperatorId();
+            String objectName = TextMessage.class.getAnnotation(MessageTag.class) == null
+                    ? "" : TextMessage.class.getAnnotation(MessageTag.class).value();
+            RecallNotificationMessage recallContent = new RecallNotificationMessage(operatorId, bean.getRecallTime(), objectName);
+            Message recallMsg = Message.obtain(mSessionId, mConversationType, recallContent);
+            recallMsg.setMessageId(bean.getId());
+            recallMsg.setSentTime(bean.getRecallTime() > 0 ? bean.getRecallTime() : bean.getSentTime());
+            recallMsg.setSenderUserId(operatorId);
+            recallMsg.setMessageDirection(Message.MessageDirection.RECEIVE);
+            return recallMsg;
+        }
         MessageContent content;
         if ("image".equals(bean.getType())) {
             String imgUrl = bean.getImgUrl() == null ? "" : bean.getImgUrl();
@@ -586,15 +600,29 @@ public class SessionAtPresenter extends BaseFragmentPresenter<ISessionAtView> {
                     if (beans == null || beans.isEmpty()) {
                         return;
                     }
-                    int lastKnownId = mData.isEmpty() ? -1 : mData.get(mData.size() - 1).getMessageId();
-                    boolean hasNew = false;
+                    // 先按 messageId 给本地消息建索引，用于检测撤回等状态变化
+                    Map<Integer, Message> localById = new HashMap<>();
+                    for (Message msg : mData) {
+                        localById.put(msg.getMessageId(), msg);
+                    }
+                    boolean changed = false;
                     for (MessageBean bean : beans) {
-                        if (bean.getId() > lastKnownId) {
+                        Message existing = localById.get(bean.getId());
+                        if (existing == null) {
+                            // 新消息：追加
                             mData.add(toMessage(bean));
-                            hasNew = true;
+                            changed = true;
+                        } else if ((bean.isRecalled() || "recall".equals(bean.getType()))
+                                && !(existing.getContent() instanceof RecallNotificationMessage)) {
+                            // 已被对方撤回，但本地还显示为原消息：就地替换为撤回提示
+                            int idx = mData.indexOf(existing);
+                            if (idx >= 0) {
+                                mData.set(idx, toMessage(bean));
+                                changed = true;
+                            }
                         }
                     }
-                    if (hasNew && mAdapter != null) {
+                    if (changed && mAdapter != null) {
                         mAdapter.notifyDataSetChangedWrapper();
                         rvMoveToBottom();
                     }
@@ -630,9 +658,13 @@ public class SessionAtPresenter extends BaseFragmentPresenter<ISessionAtView> {
     }
 
     private void recallMessageAndInsertMessage(RecallNotificationMessage recallNotificationMessage, int position) {
-        RongIMClient.getInstance().insertMessage(mConversationType, mSessionId, UserCache.getId(), recallNotificationMessage);
-        mData.remove(position);
-        mData.add(Message.obtain(mSessionId, mConversationType, recallNotificationMessage));
+        // 融云已禁用，直接替换本地列表项即可（服务端已标记 recalled）
+        if (position >= 0 && position < mData.size()) {
+            mData.remove(position);
+        }
+        Message notice = Message.obtain(mSessionId, mConversationType, recallNotificationMessage);
+        notice.setSentTime(recallNotificationMessage.getRecallTime());
+        mData.add(notice);
         mAdapter.notifyDataSetChangedWrapper();
     }
 }

@@ -24,6 +24,7 @@ import com.lqr.wechat.model.response.GetUserInfosResponse;
 import com.lqr.wechat.model.response.ImageUploadResponse;
 import com.lqr.wechat.model.response.JoinGroupResponse;
 import com.lqr.wechat.model.response.LoginResponse;
+import com.lqr.wechat.model.response.MarkReadResponse;
 import com.lqr.wechat.model.response.MessageHistoryResponse;
 import com.lqr.wechat.model.response.MessageSendResponse;
 import com.lqr.wechat.model.response.QiNiuTokenResponse;
@@ -67,7 +68,9 @@ import rx.Observable;
 
 public interface MyApi {
 
-    public static final String BASE_URL = "http://127.0.0.1:8080/";
+    // mock 服务地址。局域网版:PC 连手机热点时的 IP;改热点后 IP 变了,改这里重新编译即可。
+    // 若想回到 USB 模式,改回 "http://127.0.0.1:8081/" 并跑 adb reverse tcp:8081 tcp:8081。
+    public static final String BASE_URL = "http://10.246.154.235:8081/";
 
     //检查手机是否被注册
     @POST("user/check_phone_available")
@@ -239,6 +242,18 @@ public interface MyApi {
     //会话列表
     @GET("conversation/list")
     Observable<ConversationListResponse> getConversationList();
+
+    //标记会话已读
+    @POST("message/mark_read")
+    Observable<MarkReadResponse> markRead(@Body RequestBody body);
+
+    //撤回消息
+    @POST("message/recall")
+    Observable<MarkReadResponse> recallMessage(@Body RequestBody body);
+
+    //删除消息（仅自己不可见）
+    @POST("message/delete")
+    Observable<MarkReadResponse> deleteMessage(@Body RequestBody body);
 
     //上传图片（base64）
     @POST("image/upload")

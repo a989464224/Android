@@ -91,7 +91,7 @@ public class RecentMessageFgPresenter extends BasePresenter<IRecentMessageFgView
                                 c.setSentTime(bean.getSentTime());
                                 c.setReceivedTime(bean.getSentTime());
                                 c.setLatestMessage(TextMessage.obtain(bean.getLastContent()));
-                                c.setUnreadMessageCount(0);
+                                c.setUnreadMessageCount(bean.getUnread());
                                 conversations.add(c);
                             }
                         }

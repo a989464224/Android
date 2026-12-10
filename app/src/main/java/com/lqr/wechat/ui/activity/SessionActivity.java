@@ -35,6 +35,7 @@ import com.lqr.imagepicker.ui.ImageGridActivity;
 import com.lqr.imagepicker.ui.ImagePreviewActivity;
 import com.lqr.recyclerview.LQRRecyclerView;
 import com.lqr.wechat.R;
+import com.lqr.wechat.api.ApiRetrofit;
 import com.lqr.wechat.app.AppConst;
 import com.lqr.wechat.db.DBManager;
 import com.lqr.wechat.db.model.Groups;
@@ -227,6 +228,21 @@ public class SessionActivity extends BaseFragmentActivity<ISessionAtView, Sessio
     @Override
     public void initData() {
         mPresenter.loadMessage();
+        markConversationRead();
+    }
+
+    /**
+     * 进入会话即标记已读，清掉会话列表红点
+     */
+    private void markConversationRead() {
+        ApiRetrofit.getInstance().markRead(mSessionId)
+                .subscribeOn(rx.schedulers.Schedulers.io())
+                .observeOn(rx.android.schedulers.AndroidSchedulers.mainThread())
+                .subscribe(response -> {
+                    if (response != null && response.getCode() == 200) {
+                        BroadcastManager.getInstance(this).sendBroadcast(AppConst.UPDATE_CONVERSATIONS);
+                    }
+                }, throwable -> LogUtils.e("标记已读失败", throwable));
     }
 
     @Override
@@ -605,6 +621,14 @@ public class SessionActivity extends BaseFragmentActivity<ISessionAtView, Sessio
                 finish();
             }
         });
+        // 好友/群成员头像变更：刷新标题与消息气泡头像
+        BroadcastManager.getInstance(this).register(AppConst.UPDATE_AVATAR, new BroadcastReceiver() {
+            @Override
+            public void onReceive(Context context, Intent intent) {
+                setTitle();
+                mPresenter.loadMessage();
+            }
+        });
         try {
             RongIMClient.setTypingStatusListener((type, targetId, typingStatusSet) -> {
             //当输入状态的会话类型和targetID与当前会话一致时，才需要显示
@@ -649,6 +673,7 @@ public class SessionActivity extends BaseFragmentActivity<ISessionAtView, Sessio
         BroadcastManager.getInstance(this).unregister(AppConst.REFRESH_CURRENT_SESSION);
         BroadcastManager.getInstance(this).unregister(AppConst.UPDATE_CURRENT_SESSION_NAME);
         BroadcastManager.getInstance(this).unregister(AppConst.CLOSE_CURRENT_SESSION);
+        BroadcastManager.getInstance(this).unregister(AppConst.UPDATE_AVATAR);
     }
 
     private void initRefreshLayout() {
