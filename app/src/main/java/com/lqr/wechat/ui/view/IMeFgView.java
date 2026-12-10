@@ -10,4 +10,6 @@ public interface IMeFgView {
     TextView getTvName();
 
     TextView getTvAccount();
+
+    TextView getTvSignature();
 }

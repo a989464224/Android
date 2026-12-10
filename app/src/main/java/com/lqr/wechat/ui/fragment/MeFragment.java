@@ -46,17 +46,10 @@ public class MeFragment extends BaseFragment<IMeFgView, MeFgPresenter> implement
     TextView mTvName;
     @Bind(R.id.tvAccount)
     TextView mTvAccount;
+    @Bind(R.id.tvSignature)
+    TextView mTvSignature;
     @Bind(R.id.ivQRCordCard)
     ImageView mIvQRCordCard;
-
-    @Bind(R.id.oivAlbum)
-    OptionItemView mOivAlbum;
-    @Bind(R.id.oivCollection)
-    OptionItemView mOivCollection;
-    @Bind(R.id.oivWallet)
-    OptionItemView mOivWallet;
-    @Bind(R.id.oivCardPaket)
-    OptionItemView mOivCardPaket;
 
     @Bind(R.id.oivSetting)
     OptionItemView mOivSetting;
@@ -74,10 +67,6 @@ public class MeFragment extends BaseFragment<IMeFgView, MeFgPresenter> implement
     @Override
     public void initView(View rootView) {
         mIvQRCordCard.setOnClickListener(v -> showQRCard());
-        mOivAlbum.setOnClickListener(v -> ((MainActivity) getActivity()).jumpToWebViewActivity(AppConst.WeChatUrl.MY_JIAN_SHU));
-        mOivCollection.setOnClickListener(v -> ((MainActivity) getActivity()).jumpToWebViewActivity(AppConst.WeChatUrl.MY_CSDN));
-        mOivWallet.setOnClickListener(v -> ((MainActivity) getActivity()).jumpToWebViewActivity(AppConst.WeChatUrl.MY_OSCHINA));
-        mOivCardPaket.setOnClickListener(v -> ((MainActivity) getActivity()).jumpToWebViewActivity(AppConst.WeChatUrl.MY_GITHUB));
     }
 
     @Override
@@ -156,5 +145,10 @@ public class MeFragment extends BaseFragment<IMeFgView, MeFgPresenter> implement
     @Override
     public TextView getTvAccount() {
         return mTvAccount;
+    }
+
+    @Override
+    public TextView getTvSignature() {
+        return mTvSignature;
     }
 }

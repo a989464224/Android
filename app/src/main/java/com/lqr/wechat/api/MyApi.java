@@ -6,6 +6,7 @@ import com.lqr.wechat.model.response.AddToBlackListResponse;
 import com.lqr.wechat.model.response.AgreeFriendsResponse;
 import com.lqr.wechat.model.response.ChangePasswordResponse;
 import com.lqr.wechat.model.response.CheckPhoneResponse;
+import com.lqr.wechat.model.response.ConversationListResponse;
 import com.lqr.wechat.model.response.CreateGroupResponse;
 import com.lqr.wechat.model.response.DefaultConversationResponse;
 import com.lqr.wechat.model.response.DeleteFriendResponse;
@@ -20,9 +21,18 @@ import com.lqr.wechat.model.response.GetTokenResponse;
 import com.lqr.wechat.model.response.GetUserInfoByIdResponse;
 import com.lqr.wechat.model.response.GetUserInfoByPhoneResponse;
 import com.lqr.wechat.model.response.GetUserInfosResponse;
+import com.lqr.wechat.model.response.ImageUploadResponse;
 import com.lqr.wechat.model.response.JoinGroupResponse;
 import com.lqr.wechat.model.response.LoginResponse;
+import com.lqr.wechat.model.response.MarkReadResponse;
+import com.lqr.wechat.model.response.MessageHistoryResponse;
+import com.lqr.wechat.model.response.MessageSendResponse;
 import com.lqr.wechat.model.response.QiNiuTokenResponse;
+import com.lqr.wechat.model.response.RedPacketInfoResponse;
+import com.lqr.wechat.model.response.RedPacketOpenResponse;
+import com.lqr.wechat.model.response.RedPacketSendResponse;
+import com.lqr.wechat.model.response.UpdateProfileResponse;
+import com.lqr.wechat.model.response.WalletBalanceResponse;
 import com.lqr.wechat.model.response.QuitGroupResponse;
 import com.lqr.wechat.model.response.RegisterResponse;
 import com.lqr.wechat.model.response.RemoveFromBlackListResponse;
@@ -58,7 +68,9 @@ import rx.Observable;
 
 public interface MyApi {
 
-    public static final String BASE_URL = "http://api.sealtalk.im/";
+    // mock 服务地址。局域网版:PC 连手机热点时的 IP;改热点后 IP 变了,改这里重新编译即可。
+    // 若想回到 USB 模式,改回 "http://127.0.0.1:8081/" 并跑 adb reverse tcp:8081 tcp:8081。
+    public static final String BASE_URL = "http://10.246.154.235:8081/";
 
     //检查手机是否被注册
     @POST("user/check_phone_available")
@@ -217,5 +229,58 @@ public interface MyApi {
     //下载图片
     @GET
     Observable<ResponseBody> downloadPic(@Url String url);
+
+
+    //发送文字消息
+    @POST("message/send")
+    Observable<MessageSendResponse> sendMessage(@Body RequestBody body);
+
+    //拉取与某人的历史消息
+    @GET("message/history")
+    Observable<MessageHistoryResponse> getMessageHistory(@Query("toId") String toId);
+
+    //会话列表
+    @GET("conversation/list")
+    Observable<ConversationListResponse> getConversationList();
+
+    //标记会话已读
+    @POST("message/mark_read")
+    Observable<MarkReadResponse> markRead(@Body RequestBody body);
+
+    //撤回消息
+    @POST("message/recall")
+    Observable<MarkReadResponse> recallMessage(@Body RequestBody body);
+
+    //删除消息（仅自己不可见）
+    @POST("message/delete")
+    Observable<MarkReadResponse> deleteMessage(@Body RequestBody body);
+
+    //上传图片（base64）
+    @POST("image/upload")
+    Observable<ImageUploadResponse> uploadImage(@Body RequestBody body);
+
+    //余额
+    @GET("wallet/balance")
+    Observable<WalletBalanceResponse> getWalletBalance();
+
+    //充值
+    @POST("wallet/recharge")
+    Observable<WalletBalanceResponse> recharge(@Body RequestBody body);
+
+    //发红包
+    @POST("redpacket/send")
+    Observable<RedPacketSendResponse> sendRedPacket(@Body RequestBody body);
+
+    //拆红包
+    @POST("redpacket/open")
+    Observable<RedPacketOpenResponse> openRedPacket(@Body RequestBody body);
+
+    //红包状态
+    @GET("redpacket/{id}")
+    Observable<RedPacketInfoResponse> getRedPacketInfo(@Path("id") String id);
+
+    //更新个人信息（签名/性别/地区）
+    @POST("user/update_profile")
+    Observable<UpdateProfileResponse> updateProfile(@Body RequestBody body);
 
 }

@@ -38,15 +38,23 @@ public class MeFgPresenter extends BasePresenter<IMeFgView> {
                     .subscribeOn(Schedulers.io())
                     .observeOn(AndroidSchedulers.mainThread())
                     .subscribe(getUserInfoByIdResponse -> {
-                        if (getUserInfoByIdResponse != null && getUserInfoByIdResponse.getCode() == 200) {
+                        if (getUserInfoByIdResponse != null && getUserInfoByIdResponse.getCode() == 200 && getUserInfoByIdResponse.getResult() != null) {
                             GetUserInfoByIdResponse.ResultEntity result = getUserInfoByIdResponse.getResult();
 
-                            mUserInfo = new UserInfo(UserCache.getId(), result.getNickname(), Uri.parse(result.getPortraitUri()));
+                            // mock 返回的用户信息可能缺头像/昵称，Uri.parse(null) 会抛 NPE，这里做空值保护
+                            String portrait = result.getPortraitUri();
+                            mUserInfo = new UserInfo(UserCache.getId(), result.getNickname(), Uri.parse(portrait == null ? "" : portrait));
                             if (TextUtils.isEmpty(mUserInfo.getPortraitUri().toString())) {
-                                mUserInfo.setPortraitUri(Uri.parse(DBManager.getInstance().getPortraitUri(mUserInfo)));
+                                String defaultPortrait = DBManager.getInstance().getPortraitUri(mUserInfo);
+                                mUserInfo.setPortraitUri(Uri.parse(defaultPortrait == null ? "" : defaultPortrait));
                             }
 
                             DBManager.getInstance().saveOrUpdateFriend(new Friend(mUserInfo.getUserId(), mUserInfo.getName(), mUserInfo.getPortraitUri().toString()));
+                            // 显示个性签名
+                            if (getView().getTvSignature() != null) {
+                                String signature = result.getSignature();
+                                getView().getTvSignature().setText(TextUtils.isEmpty(signature) ? "" : signature);
+                            }
                             fillView();
                         }
                     }, this::loadError);

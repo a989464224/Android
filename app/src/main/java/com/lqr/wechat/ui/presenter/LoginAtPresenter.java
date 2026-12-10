@@ -12,6 +12,7 @@ import com.lqr.wechat.ui.base.BaseActivity;
 import com.lqr.wechat.ui.base.BasePresenter;
 import com.lqr.wechat.ui.view.ILoginAtView;
 import com.lqr.wechat.util.LogUtils;
+import com.lqr.wechat.util.RegularUtils;
 import com.lqr.wechat.util.UIUtils;
 
 import rx.android.schedulers.AndroidSchedulers;
@@ -31,8 +32,16 @@ public class LoginAtPresenter extends BasePresenter<ILoginAtView> {
             UIUtils.showToast(UIUtils.getString(R.string.phone_not_empty));
             return;
         }
+        if (!RegularUtils.isMobile(phone)) {
+            UIUtils.showToast(UIUtils.getString(R.string.phone_format_error));
+            return;
+        }
         if (TextUtils.isEmpty(pwd)) {
             UIUtils.showToast(UIUtils.getString(R.string.password_not_empty));
+            return;
+        }
+        if (pwd.length() < 6 || pwd.length() > 20) {
+            UIUtils.showToast(UIUtils.getString(R.string.password_format_error));
             return;
         }
 
@@ -45,6 +54,9 @@ public class LoginAtPresenter extends BasePresenter<ILoginAtView> {
                     mContext.hideWaitingDialog();
                     if (code == 200) {
                         UserCache.save(loginResponse.getResult().getId(), phone, loginResponse.getResult().getToken());
+                        // 根据「记住密码」勾选状态保存/清除密码
+                        boolean remember = getView().getCbRememberPwd().isChecked();
+                        UserCache.savePassword(remember ? pwd : "", remember);
                         mContext.jumpToActivityAndClearTask(MainActivity.class);
                     } else {
                         loginError(new ServerException(UIUtils.getString(R.string.login_error) + code));

@@ -2,30 +2,27 @@
 
 buildscript {
     repositories {
+        // jcenter 已于 2021 年下线，改用阿里云镜像（同时加速 google/central，国内更快）
+        maven { url 'https://maven.aliyun.com/repository/public' }
+        maven { url 'https://maven.aliyun.com/repository/google' }
+        maven { url 'https://maven.aliyun.com/repository/central' }
+        maven { url 'https://maven.aliyun.com/repository/jcenter' }
         maven { url 'https://maven.google.com' }
         mavenCentral()
-        jcenter()
     }
     dependencies {
-        classpath 'com.android.tools.build:gradle:2.3.0'
-        classpath 'me.tatarka:gradle-retrolambda:3.2.5'
-
-        // NOTE: Do not place your application dependencies here; they belong
-        // in the individual module build.gradle files
+        classpath 'com.android.tools.build:gradle:8.13.0'
     }
-}
-
-ext {
-    supportLibVersion = '25.3.1'
-    retrofitVersion = '2.2.0'
-    okhttpVersion = '3.6.0'
 }
 
 allprojects {
     repositories {
+        maven { url 'https://maven.aliyun.com/repository/public' }
+        maven { url 'https://maven.aliyun.com/repository/google' }
+        maven { url 'https://maven.aliyun.com/repository/central' }
+        maven { url 'https://maven.aliyun.com/repository/jcenter' }
         maven { url 'https://maven.google.com' }
         mavenCentral()
-        jcenter()
     }
 }
 

@@ -4,6 +4,7 @@ import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.os.Build;
 import android.os.Parcelable;
 
 import java.util.HashMap;
@@ -42,7 +43,12 @@ public class BroadcastManager {
         try {
             IntentFilter filter = new IntentFilter();
             filter.addAction(action);
-            mContext.registerReceiver(receiver, filter);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                // Android 13+ 要求非系统广播必须显式声明 exported 标志，否则抛 SecurityException（会被上面的 catch 吞掉导致收不到广播）
+                mContext.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED);
+            } else {
+                mContext.registerReceiver(receiver, filter);
+            }
             mReceiverMap.put(action, receiver);
         } catch (Exception e) {
             e.printStackTrace();
@@ -68,6 +74,7 @@ public class BroadcastManager {
         try {
             Intent intent = new Intent();
             intent.setAction(action);
+            intent.setPackage(mContext.getPackageName());
             intent.putExtra("result", JsonMananger.beanToJson(obj));
             mContext.sendBroadcast(intent);
         } catch (HttpException e) {
@@ -78,6 +85,7 @@ public class BroadcastManager {
     public void sendBroadcast(String action, Parcelable obj) {
         Intent intent = new Intent();
         intent.setAction(action);
+        intent.setPackage(mContext.getPackageName());
         intent.putExtra("result", obj);
         mContext.sendBroadcast(intent);
     }
@@ -91,6 +99,7 @@ public class BroadcastManager {
     public void sendBroadcast(String action, String s) {
         Intent intent = new Intent();
         intent.setAction(action);
+        intent.setPackage(mContext.getPackageName());
         intent.putExtra("String", s);
         mContext.sendBroadcast(intent);
     }

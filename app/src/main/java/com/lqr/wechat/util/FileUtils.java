@@ -74,9 +74,13 @@ public class FileUtils {
         String path = sb.toString();
         if (createDirs(path)) {
             return path;
-        } else {
-            return null;
         }
+        // Android 10+ 分区存储下，外部存储根目录可能无法建目录，回退到内部缓存目录
+        String fallback = getCachePath() + name + File.separator;
+        if (createDirs(fallback)) {
+            return fallback;
+        }
+        return null;
     }
 
     /**

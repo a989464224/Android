@@ -2,14 +2,17 @@ package com.lqr.wechat.ui.activity;
 
 
 import android.text.Editable;
+import android.text.TextUtils;
 import android.text.TextWatcher;
 import android.view.View;
 import android.widget.Button;
+import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.ImageButton;
 import android.widget.TextView;
 
 import com.lqr.wechat.R;
+import com.lqr.wechat.model.cache.UserCache;
 import com.lqr.wechat.ui.base.BaseActivity;
 import com.lqr.wechat.ui.presenter.LoginAtPresenter;
 import com.lqr.wechat.ui.view.ILoginAtView;
@@ -35,6 +38,8 @@ public class LoginActivity extends BaseActivity<ILoginAtView, LoginAtPresenter> 
     EditText mEtPwd;
     @Bind(R.id.vLinePwd)
     View mVLinePwd;
+    @Bind(R.id.cbRememberPwd)
+    CheckBox mCbRememberPwd;
 
     @Bind(R.id.tvProblems)
     TextView mTvProblems;
@@ -61,6 +66,30 @@ public class LoginActivity extends BaseActivity<ILoginAtView, LoginAtPresenter> 
     @Override
     public void initView() {
         mIbAddMenu.setVisibility(View.GONE);
+        restoreLoginInfo();
+    }
+
+    /**
+     * 回填上次保存的账号密码（勾选了「记住密码」才回填密码）
+     */
+    private void restoreLoginInfo() {
+        String phone = UserCache.getPhone();
+        if (!TextUtils.isEmpty(phone)) {
+            mEtPhone.setText(phone);
+            mEtPhone.setSelection(phone.length());
+        }
+
+        boolean remember = UserCache.isRememberPassword();
+        mCbRememberPwd.setChecked(remember);
+        if (remember) {
+            String pwd = UserCache.getPassword();
+            if (!TextUtils.isEmpty(pwd)) {
+                mEtPwd.setText(pwd);
+                mEtPwd.setSelection(pwd.length());
+            }
+        }
+
+        mBtnLogin.setEnabled(canLogin());
     }
 
     @Override
@@ -113,5 +142,10 @@ public class LoginActivity extends BaseActivity<ILoginAtView, LoginAtPresenter> 
     @Override
     public EditText getEtPwd() {
         return mEtPwd;
+    }
+
+    @Override
+    public CheckBox getCbRememberPwd() {
+        return mCbRememberPwd;
     }
 }

@@ -15,6 +15,7 @@ import com.lqr.emoji.MoonUtils;
 import com.lqr.ninegridimageview.LQRNineGridImageView;
 import com.lqr.ninegridimageview.LQRNineGridImageViewAdapter;
 import com.lqr.wechat.R;
+import com.lqr.wechat.api.ApiRetrofit;
 import com.lqr.wechat.db.DBManager;
 import com.lqr.wechat.db.model.GroupMember;
 import com.lqr.wechat.db.model.Groups;
@@ -22,6 +23,7 @@ import com.lqr.wechat.manager.JsonMananger;
 import com.lqr.wechat.model.cache.UserCache;
 import com.lqr.wechat.model.data.GroupNotificationMessageData;
 import com.lqr.wechat.model.message.RedPacketMessage;
+import com.lqr.wechat.model.response.ConversationBean;
 import com.lqr.wechat.ui.activity.MainActivity;
 import com.lqr.wechat.ui.activity.SessionActivity;
 import com.lqr.wechat.ui.base.BaseActivity;
@@ -35,6 +37,9 @@ import com.lqr.wechat.widget.CustomDialog;
 
 import java.util.ArrayList;
 import java.util.List;
+
+import rx.android.schedulers.AndroidSchedulers;
+import rx.schedulers.Schedulers;
 
 import io.rong.imlib.RongIMClient;
 import io.rong.imlib.model.Conversation;
@@ -70,21 +75,33 @@ public class RecentMessageFgPresenter extends BasePresenter<IRecentMessageFgView
     }
 
     private void loadData() {
-        RongIMClient.getInstance().getConversationList(new RongIMClient.ResultCallback<List<Conversation>>() {
-            @Override
-            public void onSuccess(List<Conversation> conversations) {
-                if (conversations != null && conversations.size() > 0) {
-                    mData.clear();
-                    mData.addAll(conversations);
-                    filterData(mData);
-                }
-            }
-
-            @Override
-            public void onError(RongIMClient.ErrorCode errorCode) {
-                LogUtils.e("加载最近会话失败：" + errorCode);
-            }
-        });
+        // 从本地 mock 后端拉会话列表（替代融云 getConversationList）
+        ApiRetrofit.getInstance().getConversationList()
+                .subscribeOn(Schedulers.io())
+                .observeOn(AndroidSchedulers.mainThread())
+                .subscribe(conversationListResponse -> {
+                    if (conversationListResponse.getCode() == 200) {
+                        List<ConversationBean> beans = conversationListResponse.getResult();
+                        List<Conversation> conversations = new ArrayList<>();
+                        if (beans != null) {
+                            for (ConversationBean bean : beans) {
+                                Conversation.ConversationType type = bean.getTargetId().startsWith("group_")
+                                        ? Conversation.ConversationType.GROUP : Conversation.ConversationType.PRIVATE;
+                                Conversation c = Conversation.obtain(type, bean.getTargetId(), "");
+                                c.setSentTime(bean.getSentTime());
+                                c.setReceivedTime(bean.getSentTime());
+                                c.setLatestMessage(TextMessage.obtain(bean.getLastContent()));
+                                c.setUnreadMessageCount(bean.getUnread());
+                                conversations.add(c);
+                            }
+                        }
+                        if (!conversations.isEmpty()) {
+                            mData.clear();
+                            mData.addAll(conversations);
+                            filterData(mData);
+                        }
+                    }
+                }, throwable -> LogUtils.e("加载最近会话失败", throwable));
     }
 
     private void filterData(List<Conversation> conversations) {

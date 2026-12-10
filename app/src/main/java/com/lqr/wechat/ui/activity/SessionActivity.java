@@ -3,7 +3,11 @@ package com.lqr.wechat.ui.activity;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
+import android.location.Location;
+import android.location.LocationManager;
 import android.net.Uri;
+import android.os.Handler;
+import android.os.Looper;
 import android.text.Editable;
 import android.text.TextUtils;
 import android.text.TextWatcher;
@@ -31,6 +35,7 @@ import com.lqr.imagepicker.ui.ImageGridActivity;
 import com.lqr.imagepicker.ui.ImagePreviewActivity;
 import com.lqr.recyclerview.LQRRecyclerView;
 import com.lqr.wechat.R;
+import com.lqr.wechat.api.ApiRetrofit;
 import com.lqr.wechat.app.AppConst;
 import com.lqr.wechat.db.DBManager;
 import com.lqr.wechat.db.model.Groups;
@@ -119,6 +124,61 @@ public class SessionActivity extends BaseFragmentActivity<ISessionAtView, Sessio
 
     private EmotionKeyboard mEmotionKeyboard;
 
+    // 用轮询拉取新消息（替代融云实时推送）
+    private final Handler mPollingHandler = new Handler(Looper.getMainLooper());
+    private final Runnable mPollingRunnable = new Runnable() {
+        @Override
+        public void run() {
+            mPresenter.refreshNewMessages();
+            mPollingHandler.postDelayed(this, 2000);
+        }
+    };
+
+    private void startPolling() {
+        mPollingHandler.removeCallbacks(mPollingRunnable);
+        mPollingHandler.post(mPollingRunnable);
+    }
+
+    private void stopPolling() {
+        mPollingHandler.removeCallbacks(mPollingRunnable);
+    }
+
+    /**
+     * 发送当前位置（腾讯定位 SDK 已失效，改用 Android 自带 LocationManager；取不到用固定坐标兜底）
+     */
+    private void sendCurrentLocation() {
+        double lat;
+        double lng;
+        Location location = null;
+        try {
+            LocationManager lm = (LocationManager) getSystemService(Context.LOCATION_SERVICE);
+            if (lm != null) {
+                try {
+                    location = lm.getLastKnownLocation(LocationManager.GPS_PROVIDER);
+                } catch (SecurityException ignored) {
+                }
+                if (location == null) {
+                    try {
+                        location = lm.getLastKnownLocation(LocationManager.NETWORK_PROVIDER);
+                    } catch (SecurityException ignored) {
+                    }
+                }
+            }
+        } catch (Exception e) {
+            LogUtils.e(e);
+        }
+        if (location != null) {
+            lat = location.getLatitude();
+            lng = location.getLongitude();
+        } else {
+            // 兜底：取不到定位时用一个固定坐标，保证 demo 能发出去
+            lat = 39.9087;
+            lng = 116.3975;
+        }
+        String imgUrl = "http://st.map.qq.com/api?size=708*270&center=" + lng + "," + lat + "&zoom=17&referer=weixin";
+        mPresenter.sendLocationMessage(new LocationData(lat, lng, "当前位置", imgUrl));
+    }
+
     @Override
     public void init() {
         Intent intent = getIntent();
@@ -135,8 +195,11 @@ public class SessionActivity extends BaseFragmentActivity<ISessionAtView, Sessio
 
         initAudioRecordManager();
 
-        //设置会话已读
-        RongIMClient.getInstance().clearMessagesUnreadStatus(mConversationType, mSessionId);
+        //设置会话已读（融云已禁用，跳过）
+        try {
+            RongIMClient.getInstance().clearMessagesUnreadStatus(mConversationType, mSessionId);
+        } catch (Throwable ignored) {
+        }
         registerBR();
     }
 
@@ -165,6 +228,21 @@ public class SessionActivity extends BaseFragmentActivity<ISessionAtView, Sessio
     @Override
     public void initData() {
         mPresenter.loadMessage();
+        markConversationRead();
+    }
+
+    /**
+     * 进入会话即标记已读，清掉会话列表红点
+     */
+    private void markConversationRead() {
+        ApiRetrofit.getInstance().markRead(mSessionId)
+                .subscribeOn(rx.schedulers.Schedulers.io())
+                .observeOn(rx.android.schedulers.AndroidSchedulers.mainThread())
+                .subscribe(response -> {
+                    if (response != null && response.getCode() == 200) {
+                        BroadcastManager.getInstance(this).sendBroadcast(AppConst.UPDATE_CONVERSATIONS);
+                    }
+                }, throwable -> LogUtils.e("标记已读失败", throwable));
     }
 
     @Override
@@ -227,7 +305,10 @@ public class SessionActivity extends BaseFragmentActivity<ISessionAtView, Sessio
                 if (mEtContent.getText().toString().trim().length() > 0) {
                     mBtnSend.setVisibility(View.VISIBLE);
                     mIvMore.setVisibility(View.GONE);
-                    RongIMClient.getInstance().sendTypingStatus(mConversationType, mSessionId, TextMessage.class.getAnnotation(MessageTag.class).value());
+                    try {
+                        RongIMClient.getInstance().sendTypingStatus(mConversationType, mSessionId, TextMessage.class.getAnnotation(MessageTag.class).value());
+                    } catch (Throwable ignored) {
+                    }
                 } else {
                     mBtnSend.setVisibility(View.GONE);
                     mIvMore.setVisibility(View.VISIBLE);
@@ -273,16 +354,18 @@ public class SessionActivity extends BaseFragmentActivity<ISessionAtView, Sessio
             Intent intent = new Intent(SessionActivity.this, TakePhotoActivity.class);
             startActivityForResult(intent, REQUEST_TAKE_PHOTO);
         });
-        mRlLocation.setOnClickListener(v -> {
-            Intent intent = new Intent(SessionActivity.this, MyLocationActivity.class);
-            startActivityForResult(intent, REQUEST_MY_LOCATION);
-        });
+        mRlLocation.setOnClickListener(v -> sendCurrentLocation());
         mRlRedPacket.setOnClickListener(v -> mPresenter.sendRedPacketMsg());
     }
 
     private void initAudioRecordManager() {
         AudioRecordManager.getInstance(this).setMaxVoiceDuration(AppConst.DEFAULT_MAX_AUDIO_RECORD_TIME_SECOND);
-        File audioDir = new File(AppConst.AUDIO_SAVE_DIR);
+        // Android 10+ 分区存储下 FileUtils.getDir 可能返回 null，这里回退到内部缓存目录
+        String audioDirPath = AppConst.AUDIO_SAVE_DIR;
+        if (TextUtils.isEmpty(audioDirPath)) {
+            audioDirPath = getCacheDir().getAbsolutePath() + File.separator + "audio";
+        }
+        File audioDir = new File(audioDirPath);
         if (!audioDir.exists()) {
             audioDir.mkdirs();
         }
@@ -364,7 +447,10 @@ public class SessionActivity extends BaseFragmentActivity<ISessionAtView, Sessio
 
             @Override
             public void onStartRecord() {
-                RongIMClient.getInstance().sendTypingStatus(mConversationType, mSessionId, VoiceMessage.class.getAnnotation(MessageTag.class).value());
+                try {
+                    RongIMClient.getInstance().sendTypingStatus(mConversationType, mSessionId, VoiceMessage.class.getAnnotation(MessageTag.class).value());
+                } catch (Throwable ignored) {
+                }
             }
 
             @Override
@@ -428,6 +514,7 @@ public class SessionActivity extends BaseFragmentActivity<ISessionAtView, Sessio
             mIsFirst = false;
         }
         mPresenter.resetDraft();
+        startPolling();
     }
 
     @Override
@@ -449,8 +536,8 @@ public class SessionActivity extends BaseFragmentActivity<ISessionAtView, Sessio
                             imageFileSource = new File(imageItem.path);
                             imageFileThumb = ImageUtils.genThumbImgFile(imageItem.path);
                         } else {
-                            //压缩图片
-                            imageFileSource = ImageUtils.genThumbImgFile(imageItem.path);
+                            //压缩图片：源图压到长边 1280（点开大图清晰），缩略图仍用小图
+                            imageFileSource = ImageUtils.compressImage(imageItem.path, 1280, 85);
                             imageFileThumb = imageFileSource == null ? null : ImageUtils.genThumbImgFile(imageFileSource.getAbsolutePath());
                         }
                         //genThumbImgFile returns null on failure; skip this image to avoid crashing in Uri.fromFile(null)
@@ -495,6 +582,7 @@ public class SessionActivity extends BaseFragmentActivity<ISessionAtView, Sessio
     protected void onPause() {
         super.onPause();
         mPresenter.saveDraft();
+        stopPolling();
     }
 
     @Override
@@ -533,7 +621,16 @@ public class SessionActivity extends BaseFragmentActivity<ISessionAtView, Sessio
                 finish();
             }
         });
-        RongIMClient.setTypingStatusListener((type, targetId, typingStatusSet) -> {
+        // 好友/群成员头像变更：刷新标题与消息气泡头像
+        BroadcastManager.getInstance(this).register(AppConst.UPDATE_AVATAR, new BroadcastReceiver() {
+            @Override
+            public void onReceive(Context context, Intent intent) {
+                setTitle();
+                mPresenter.loadMessage();
+            }
+        });
+        try {
+            RongIMClient.setTypingStatusListener((type, targetId, typingStatusSet) -> {
             //当输入状态的会话类型和targetID与当前会话一致时，才需要显示
             if (type.equals(mConversationType) && targetId.equals(mSessionId)) {
                 //count表示当前会话中正在输入的用户数量，目前只支持单聊，所以判断大于0就可以给予显示
@@ -562,8 +659,13 @@ public class SessionActivity extends BaseFragmentActivity<ISessionAtView, Sessio
                 }
             }
         });
-        //监听撤回
-        RongIMClient.getInstance().setRecallMessageListener((messageId, recallNotificationMessage) -> mPresenter.recallMessageFromListener(messageId, recallNotificationMessage));
+        } catch (Throwable ignored) {
+        }
+        //监听撤回（融云已禁用，跳过）
+        try {
+            RongIMClient.getInstance().setRecallMessageListener((messageId, recallNotificationMessage) -> mPresenter.recallMessageFromListener(messageId, recallNotificationMessage));
+        } catch (Throwable ignored) {
+        }
     }
 
     private void unRegisterBR() {
@@ -571,6 +673,7 @@ public class SessionActivity extends BaseFragmentActivity<ISessionAtView, Sessio
         BroadcastManager.getInstance(this).unregister(AppConst.REFRESH_CURRENT_SESSION);
         BroadcastManager.getInstance(this).unregister(AppConst.UPDATE_CURRENT_SESSION_NAME);
         BroadcastManager.getInstance(this).unregister(AppConst.CLOSE_CURRENT_SESSION);
+        BroadcastManager.getInstance(this).unregister(AppConst.UPDATE_AVATAR);
     }
 
     private void initRefreshLayout() {
@@ -588,6 +691,8 @@ public class SessionActivity extends BaseFragmentActivity<ISessionAtView, Sessio
         mEmotionKeyboard.bindToContent(mLlContent);
         mEmotionKeyboard.setEmotionLayout(mFlEmotionView);
         mEmotionKeyboard.bindToEmotionButton(mIvEmo, mIvMore);
+        // 关键：设置 SOFT_INPUT_ADJUST_RESIZE，否则面板会被软键盘挡住
+        mEmotionKeyboard.build();
         mEmotionKeyboard.setOnEmotionButtonOnClickListener(view -> {
             switch (view.getId()) {
                 case R.id.ivEmo:

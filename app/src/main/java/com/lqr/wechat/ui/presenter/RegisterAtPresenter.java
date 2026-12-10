@@ -124,9 +124,17 @@ public class RegisterAtPresenter extends BasePresenter<IRegisterAtView> {
             UIUtils.showToast(UIUtils.getString(R.string.phone_not_empty));
             return;
         }
+        if (!RegularUtils.isMobile(phone)) {
+            UIUtils.showToast(UIUtils.getString(R.string.phone_format_error));
+            return;
+        }
 
         if (TextUtils.isEmpty(password)) {
             UIUtils.showToast(UIUtils.getString(R.string.password_not_empty));
+            return;
+        }
+        if (password.length() < 6 || password.length() > 20) {
+            UIUtils.showToast(UIUtils.getString(R.string.password_format_error));
             return;
         }
         if (TextUtils.isEmpty(nickName)) {
@@ -167,6 +175,8 @@ public class RegisterAtPresenter extends BasePresenter<IRegisterAtView> {
                     int responseCode = loginResponse.getCode();
                     if (responseCode == 200) {
                         UserCache.save(loginResponse.getResult().getId(), phone, loginResponse.getResult().getToken());
+                        // 注册成功后默认记住密码，方便下次直接登录
+                        UserCache.savePassword(password, true);
                         mContext.jumpToActivityAndClearTask(MainActivity.class);
                     } else {
                         UIUtils.showToast(UIUtils.getString(R.string.login_error));

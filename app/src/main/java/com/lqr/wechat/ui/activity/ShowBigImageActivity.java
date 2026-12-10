@@ -58,14 +58,18 @@ public class ShowBigImageActivity extends BaseActivity {
 
     @Override
     public void initView() {
-        setToolbarTitle(UIUtils.getString(R.string.header_pic));
+        setToolbarTitle(UIUtils.getString(R.string.picture));
         mIbToolbarMore.setVisibility(View.VISIBLE);
         if (TextUtils.isEmpty(mUrl)) {
             finish();
             return;
         }
         mPv.enable();// 启用图片缩放功能
-        Glide.with(this).load(Uri.parse(mUrl)).placeholder(R.mipmap.default_image).centerCrop().into(mPv);
+        // 用原始尺寸加载，缩放查看时才不会糊；centerCrop 会把图缩到屏幕尺寸再裁切
+        Glide.with(this).load(Uri.parse(mUrl))
+                .placeholder(R.mipmap.default_image)
+                .override(com.bumptech.glide.request.target.Target.SIZE_ORIGINAL, com.bumptech.glide.request.target.Target.SIZE_ORIGINAL)
+                .into(mPv);
     }
 
     @Override

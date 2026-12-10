@@ -110,6 +110,16 @@
             style="@style/Line"
             />
 
+        <CheckBox
+            android:id="@+id/cbRememberPwd"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="20px"
+            android:buttonTint="@color/green0"
+            android:text="记住密码"
+            android:textColor="@color/gray3"
+            android:textSize="24px"/>
+
         <Button
             android:id="@+id/btnLogin"
             android:layout_width="match_parent"

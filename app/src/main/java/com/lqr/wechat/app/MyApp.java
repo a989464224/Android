@@ -88,17 +88,29 @@ public class MyApp extends BaseApp implements RongIMClient.OnReceiveMessageListe
     @Override
     public void onCreate() {
         super.onCreate();
-        LitePal.initialize(this);
-        //初始化融云
-        initRongCloud();
+        safeInit("LitePal", () -> LitePal.initialize(this));
+        //初始化融云（融云 2.x 老 SDK 在 Android 8+ 会抛 BackgroundServiceStartNotAllowedException，且旧 appkey 已失效，失败不影响主界面展示）
+        safeInit("RongCloud", this::initRongCloud);
         //初始化红包
-        initRedPacket();
+        safeInit("RedPacket", this::initRedPacket);
         //初始化仿微信控件ImagePicker
-        initImagePicker();
+        safeInit("ImagePicker", this::initImagePicker);
         //初始化表情控件
-        LQREmotionKit.init(this, (context, path, imageView) -> Glide.with(context).load(path).centerCrop().diskCacheStrategy(DiskCacheStrategy.SOURCE).into(imageView));
+        safeInit("LQREmotionKit", () -> LQREmotionKit.init(this, (context, path, imageView) -> Glide.with(context).load(path).centerCrop().diskCacheStrategy(DiskCacheStrategy.SOURCE).into(imageView)));
         //初始化ShareSDK
-        ShareSDK.initSDK(getContext());
+        safeInit("ShareSDK", () -> ShareSDK.initSDK(getContext()));
+    }
+
+    /**
+     * 第三方 SDK 初始化统一包 try-catch：这些 2016-2017 年的老 SDK 在 Android 8+ 上初始化可能抛异常
+     * （例如融云后台启动服务被禁止），失败时只跳过该 SDK，不拖垮整个 App 启动。
+     */
+    private void safeInit(String name, Runnable init) {
+        try {
+            init.run();
+        } catch (Throwable t) {
+            LogUtils.e("Init " + name + " failed, skipped", t);
+        }
     }
 
     @Override
@@ -322,23 +334,11 @@ public class MyApp extends BaseApp implements RongIMClient.OnReceiveMessageListe
     }
 
     private void initRongCloud() {
-        /**
-         * OnCreate 会被多个进程重入，这段保护代码，确保只有您需要使用 RongIMClient 的进程和 Push 进程执行了 init。
-         * io.rong.push 为融云 push 进程名称，不可修改。
-         */
-        if (getApplicationInfo().packageName.equals(getCurProcessName(getApplicationContext())) ||
-                "io.rong.push".equals(getCurProcessName(getApplicationContext()))) {
-            RongIMClient.init(this);
-        }
-
-        //监听接收到的消息
-        RongIMClient.setOnReceiveMessageListener(this);
-        try {
-            RongIMClient.registerMessageType(RedPacketMessage.class);
-            RongIMClient.registerMessageType(DeleteContactMessage.class);
-        } catch (AnnotationNotFoundException e) {
-            e.printStackTrace();
-        }
+        // 融云 IM 2.x（2016 老 SDK）在现代 Android 上已无法运行，直接禁用：
+        // 1) RongIMClient.init() 后台启动 PushService 抛 BackgroundServiceStartNotAllowedException；
+        // 2) libRongIMLib.so 依赖系统私有 libsqlite.so，现代 Android 不再提供，IPC 进程加载即崩；
+        // 3) 旧 appkey（n19jmcy59f1q9）早已失效，无法连接。
+        LogUtils.w("RongCloud SDK disabled (legacy 2.x incompatible with modern Android)");
     }
 
     private void initRedPacket() {
@@ -391,7 +391,7 @@ public class MyApp extends BaseApp implements RongIMClient.OnReceiveMessageListe
 
             @Override
             public RedPacketInfo initCurrentUserSync() {
-                return RedPacketUtil.getCurrentUserInfo();
+                return null;
             }
         });
         //Red packet SDK logs only in debug builds

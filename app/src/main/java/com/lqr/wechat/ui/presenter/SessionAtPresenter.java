@@ -4,18 +4,21 @@ import android.content.Intent;
 import android.graphics.drawable.AnimationDrawable;
 import android.net.Uri;
 import android.text.TextUtils;
+import android.util.Base64;
 import android.view.View;
 import android.widget.ImageView;
 import android.widget.TextView;
 
 import com.lqr.audio.AudioPlayManager;
 import com.lqr.audio.IAudioPlayListener;
+import com.lqr.wechat.api.ApiRetrofit;
 import com.lqr.wechat.R;
 import com.lqr.wechat.db.DBManager;
 import com.lqr.wechat.db.model.GroupMember;
 import com.lqr.wechat.model.cache.UserCache;
 import com.lqr.wechat.model.data.LocationData;
 import com.lqr.wechat.model.message.RedPacketMessage;
+import com.lqr.wechat.model.response.MessageBean;
 import com.lqr.wechat.ui.activity.SessionActivity;
 import com.lqr.wechat.ui.activity.ShowBigImageActivity;
 import com.lqr.wechat.ui.adapter.SessionAdapter;
@@ -32,11 +35,18 @@ import com.yunzhanghu.redpacketsdk.RPSendPacketCallback;
 import com.yunzhanghu.redpacketsdk.bean.RedPacketInfo;
 import com.yunzhanghu.redpacketsdk.constant.RPConstant;
 
+import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.io.FileInputStream;
+import java.io.IOException;
+import java.io.InputStream;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 import io.rong.imlib.IRongCallback;
+import io.rong.imlib.MessageTag;
 import io.rong.imlib.RongIMClient;
 import io.rong.imlib.model.Conversation;
 import io.rong.imlib.model.Message;
@@ -123,6 +133,9 @@ public class SessionAtPresenter extends BaseFragmentPresenter<ISessionAtView> {
                     Intent intent = new Intent(mContext, ShowBigImageActivity.class);
                     intent.putExtra("url", imageMessage.getLocalUri() == null ? imageMessage.getRemoteUri().toString() : imageMessage.getLocalUri().toString());
                     mContext.jumpToActivity(intent);
+                } else if (content instanceof RedPacketMessage) {
+                    RedPacketMessage rpMsg = (RedPacketMessage) content;
+                    RedPacketUtil.showOpenRedPacketDialog(mContext, rpMsg.getBribery_ID());
                 } else if (content instanceof FileMessage) {
                     FileMessage fileMessage = (FileMessage) content;
                     if (MediaFileUtils.isVideoFileType(fileMessage.getName())) {
@@ -179,14 +192,6 @@ public class SessionAtPresenter extends BaseFragmentPresenter<ISessionAtView> {
                             }
                         }
                     });
-                } else if (content instanceof RedPacketMessage) {
-                    RedPacketMessage redPacketMessage = (RedPacketMessage) content;
-                    int chatType = mConversationType == Conversation.ConversationType.PRIVATE ? RPConstant.RP_ITEM_TYPE_SINGLE : RPConstant.RP_ITEM_TYPE_GROUP;
-                    String redPacketId = redPacketMessage.getBribery_ID();
-                    String redPacketType = redPacketMessage.getBribery_Message();
-                    String receiverId = UserCache.getId();
-                    String direct = RPConstant.MESSAGE_DIRECT_RECEIVE;
-                    RedPacketUtil.openRedPacket(((SessionActivity) mContext), chatType, redPacketId, redPacketType, receiverId, direct);
                 }
             });
             getView().getRvMsg().setAdapter(mAdapter);
@@ -206,47 +211,37 @@ public class SessionAtPresenter extends BaseFragmentPresenter<ISessionAtView> {
                     tvReCall.setVisibility(View.GONE);
                 }
 
-                tvReCall.setOnClickListener(v -> RongIMClient.getInstance().recallMessage(message, "", new RongIMClient.ResultCallback<RecallNotificationMessage>() {
-                    @Override
-                    public void onSuccess(RecallNotificationMessage recallNotificationMessage) {
-                        UIUtils.postTaskSafely(() -> {
-                            recallMessageAndInsertMessage(recallNotificationMessage, position);
-                            mSessionMenuDialog.dismiss();
-                            mSessionMenuDialog = null;
-                            UIUtils.showToast(UIUtils.getString(R.string.recall_success));
-                        });
-                    }
-
-                    @Override
-                    public void onError(RongIMClient.ErrorCode errorCode) {
-                        UIUtils.postTaskSafely(() -> {
-                            mSessionMenuDialog.dismiss();
-                            mSessionMenuDialog = null;
-                            UIUtils.showToast(UIUtils.getString(R.string.recall_fail) + ":" + errorCode.getValue());
-                        });
-                    }
-                }));
-                tvDelete.setOnClickListener(v -> RongIMClient.getInstance().deleteMessages(new int[]{message.getMessageId()}, new RongIMClient.ResultCallback<Boolean>() {
-                    @Override
-                    public void onSuccess(Boolean aBoolean) {
-                        UIUtils.postTaskSafely(() -> {
-                            mSessionMenuDialog.dismiss();
-                            mSessionMenuDialog = null;
-                            mData.remove(position);
-                            mAdapter.notifyDataSetChangedWrapper();
-                            UIUtils.showToast(UIUtils.getString(R.string.delete_success));
-                        });
-                    }
-
-                    @Override
-                    public void onError(RongIMClient.ErrorCode errorCode) {
-                        UIUtils.postTaskSafely(() -> {
-                            mSessionMenuDialog.dismiss();
-                            mSessionMenuDialog = null;
-                            UIUtils.showToast(UIUtils.getString(R.string.delete_fail) + ":" + errorCode.getValue());
-                        });
-                    }
-                }));
+                tvReCall.setOnClickListener(v -> {
+                    dismissSessionMenu();
+                    ApiRetrofit.getInstance().recallMessage(message.getMessageId())
+                            .subscribeOn(Schedulers.io())
+                            .observeOn(AndroidSchedulers.mainThread())
+                            .subscribe(response -> {
+                                if (response != null && response.getCode() == 200) {
+                                    // 服务端已标记为撤回，直接重载历史：撤回提示 messageId 正确，
+                                    // 且与"重新进入页面"走同一路径，避免本地构造提示丢失 id 导致轮询重复追加原消息
+                                    getLocalHistoryMessage();
+                                    UIUtils.showToast(UIUtils.getString(R.string.recall_success));
+                                } else {
+                                    UIUtils.showToast(UIUtils.getString(R.string.recall_fail));
+                                }
+                            }, throwable -> UIUtils.showToast(UIUtils.getString(R.string.recall_fail)));
+                });
+                tvDelete.setOnClickListener(v -> {
+                    dismissSessionMenu();
+                    ApiRetrofit.getInstance().deleteMessage(message.getMessageId())
+                            .subscribeOn(Schedulers.io())
+                            .observeOn(AndroidSchedulers.mainThread())
+                            .subscribe(response -> {
+                                if (response != null && response.getCode() == 200) {
+                                    mData.remove(position);
+                                    mAdapter.notifyDataSetChangedWrapper();
+                                    UIUtils.showToast(UIUtils.getString(R.string.delete_success));
+                                } else {
+                                    UIUtils.showToast(UIUtils.getString(R.string.delete_fail));
+                                }
+                            }, throwable -> UIUtils.showToast(UIUtils.getString(R.string.delete_fail)));
+                });
                 mSessionMenuDialog.show();
                 return false;
             });
@@ -255,6 +250,13 @@ public class SessionAtPresenter extends BaseFragmentPresenter<ISessionAtView> {
             mAdapter.notifyDataSetChangedWrapper();
             if (getView() != null && getView().getRvMsg() != null)
                 rvMoveToBottom();
+        }
+    }
+
+    private void dismissSessionMenu() {
+        if (mSessionMenuDialog != null) {
+            mSessionMenuDialog.dismiss();
+            mSessionMenuDialog = null;
         }
     }
 
@@ -302,61 +304,108 @@ public class SessionAtPresenter extends BaseFragmentPresenter<ISessionAtView> {
     }
 
     public void sendTextMsg(String content) {
-        RongIMClient.getInstance().sendMessage(mConversationType, mSessionId, TextMessage.obtain(content), mPushCotent, mPushData,
-                new RongIMClient.SendMessageCallback() {// 发送消息的回调
-                    @Override
-                    public void onError(Integer integer, RongIMClient.ErrorCode errorCode) {
-                        updateMessageStatus(integer);
-                    }
-
-                    @Override
-                    public void onSuccess(Integer integer) {
-                        updateMessageStatus(integer);
-                    }
-                }, new RongIMClient.ResultCallback<Message>() {//消息存库的回调，可用于获取消息实体
-                    @Override
-                    public void onSuccess(Message message) {
+        if (TextUtils.isEmpty(content)) {
+            return;
+        }
+        ApiRetrofit.getInstance().sendMessage(mSessionId, content)
+                .subscribeOn(Schedulers.io())
+                .observeOn(AndroidSchedulers.mainThread())
+                .subscribe(messageSendResponse -> {
+                    if (messageSendResponse.getCode() == 200 && messageSendResponse.getResult() != null) {
+                        Message message = toMessage(messageSendResponse.getResult());
                         mAdapter.addLastItem(message);
                         rvMoveToBottom();
                     }
+                }, this::loadError);
+    }
 
-                    @Override
-                    public void onError(RongIMClient.ErrorCode errorCode) {
-
-                    }
-                });
+    /**
+     * 把 mock 返回的消息转成融云的 Message（复用现有 SessionAdapter）
+     */
+    private Message toMessage(MessageBean bean) {
+        // 撤回消息：沿用融云的 RecallNotificationMessage，复用现有 UI 渲染
+        // 同时兼容 recalled 布尔字段和 type=="recall"（服务端不同版本两种都可能）
+        if (bean.isRecalled() || "recall".equals(bean.getType())) {
+            String operatorId = bean.getOperatorId() == null ? bean.getFromId() : bean.getOperatorId();
+            String objectName = TextMessage.class.getAnnotation(MessageTag.class) == null
+                    ? "" : TextMessage.class.getAnnotation(MessageTag.class).value();
+            RecallNotificationMessage recallContent = new RecallNotificationMessage(operatorId, bean.getRecallTime(), objectName);
+            Message recallMsg = Message.obtain(mSessionId, mConversationType, recallContent);
+            recallMsg.setMessageId(bean.getId());
+            recallMsg.setSentTime(bean.getRecallTime() > 0 ? bean.getRecallTime() : bean.getSentTime());
+            recallMsg.setSenderUserId(operatorId);
+            recallMsg.setMessageDirection(Message.MessageDirection.RECEIVE);
+            return recallMsg;
+        }
+        MessageContent content;
+        if ("image".equals(bean.getType())) {
+            String imgUrl = bean.getImgUrl() == null ? "" : bean.getImgUrl();
+            content = ImageMessage.obtain(Uri.parse(imgUrl), Uri.parse(imgUrl));
+        } else if ("redpacket".equals(bean.getType())) {
+            String rpId = bean.getRedPacketId() == null ? "" : bean.getRedPacketId();
+            String msg = bean.getContent() == null ? "" : bean.getContent();
+            content = RedPacketMessage.obtain(rpId, "", msg, msg);
+        } else if ("location".equals(bean.getType())) {
+            double lat = bean.getLat() == null ? 0 : bean.getLat();
+            double lng = bean.getLng() == null ? 0 : bean.getLng();
+            String imgUrl = bean.getImgUrl() == null ? "" : bean.getImgUrl();
+            content = LocationMessage.obtain(lat, lng, bean.getPoi(), Uri.parse(imgUrl));
+        } else {
+            content = TextMessage.obtain(bean.getContent());
+        }
+        Message message = Message.obtain(mSessionId, mConversationType, content);
+        message.setMessageId(bean.getId());
+        message.setSentTime(bean.getSentTime());
+        message.setReceivedTime(bean.getSentTime());
+        message.setSenderUserId(bean.getFromId());
+        message.setMessageDirection(bean.getFromId().equals(UserCache.getId())
+                ? Message.MessageDirection.SEND : Message.MessageDirection.RECEIVE);
+        // 标记为已发送，避免图片气泡显示"0%"进度
+        message.setSentStatus(Message.SentStatus.SENT);
+        message.setExtra("100");
+        return message;
     }
 
     public void sendImgMsg(Uri imageFileThumbUri, Uri imageFileSourceUri) {
-        ImageMessage imgMsg = ImageMessage.obtain(imageFileThumbUri, imageFileSourceUri);
-        RongIMClient.getInstance().sendImageMessage(mConversationType, mSessionId, imgMsg, mPushCotent, mPushData,
-                new RongIMClient.SendImageMessageCallback() {
-                    @Override
-                    public void onAttached(Message message) {
-                        //保存数据库成功
+        // 读取图片 -> base64 -> 上传 -> 发送图片消息
+        Observable.fromCallable(() -> uriToBase64(imageFileSourceUri))
+                .subscribeOn(Schedulers.io())
+                .flatMap(base64 -> ApiRetrofit.getInstance().uploadImage(base64).subscribeOn(Schedulers.io()))
+                .flatMap(uploadResponse -> {
+                    if (uploadResponse.getCode() == 200 && uploadResponse.getResult() != null) {
+                        return ApiRetrofit.getInstance().sendImageMessage(mSessionId, uploadResponse.getResult().getUrl());
+                    }
+                    return Observable.error(new RuntimeException("图片上传失败"));
+                })
+                .observeOn(AndroidSchedulers.mainThread())
+                .subscribe(messageSendResponse -> {
+                    if (messageSendResponse.getCode() == 200 && messageSendResponse.getResult() != null) {
+                        Message message = toMessage(messageSendResponse.getResult());
                         mAdapter.addLastItem(message);
                         rvMoveToBottom();
                     }
+                }, this::loadError);
+    }
 
-                    @Override
-                    public void onError(Message message, RongIMClient.ErrorCode errorCode) {
-                        //发送失败
-                        updateMessageStatus(message);
-                    }
-
-                    @Override
-                    public void onSuccess(Message message) {
-                        //发送成功
-                        updateMessageStatus(message);
-                    }
-
-                    @Override
-                    public void onProgress(Message message, int progress) {
-                        //发送进度
-                        message.setExtra(progress + "");
-                        updateMessageStatus(message);
-                    }
-                });
+    private String uriToBase64(Uri uri) throws IOException {
+        InputStream is;
+        // file:// 走 FileInputStream，content:// 走 ContentResolver（Android 10+ 对 file:// 的 openInputStream 可能返回 null）
+        if ("file".equalsIgnoreCase(uri.getScheme())) {
+            is = new FileInputStream(new File(uri.getPath()));
+        } else {
+            is = mContext.getContentResolver().openInputStream(uri);
+        }
+        if (is == null) {
+            throw new IOException("无法打开图片: " + uri);
+        }
+        ByteArrayOutputStream baos = new ByteArrayOutputStream();
+        byte[] buf = new byte[8192];
+        int n;
+        while ((n = is.read(buf)) != -1) {
+            baos.write(buf, 0, n);
+        }
+        is.close();
+        return Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP);
     }
 
     public void sendImgMsg(File imageFileThumb, File imageFileSource) {
@@ -402,27 +451,17 @@ public class SessionAtPresenter extends BaseFragmentPresenter<ISessionAtView> {
     }
 
     public void sendLocationMessage(LocationData locationData) {
-        LocationMessage message = LocationMessage.obtain(locationData.getLat(), locationData.getLng(), locationData.getPoi(), Uri.parse(locationData.getImgUrl()));
-        RongIMClient.getInstance().sendLocationMessage(Message.obtain(mSessionId, mConversationType, message), mPushCotent, mPushData, new IRongCallback.ISendMessageCallback() {
-            @Override
-            public void onAttached(Message message) {
-                //保存数据库成功
-                mAdapter.addLastItem(message);
-                rvMoveToBottom();
-            }
-
-            @Override
-            public void onSuccess(Message message) {
-                //发送成功
-                updateMessageStatus(message);
-            }
-
-            @Override
-            public void onError(Message message, RongIMClient.ErrorCode errorCode) {
-                //发送失败
-                updateMessageStatus(message);
-            }
-        });
+        String imgUrl = locationData.getImgUrl() == null ? "" : locationData.getImgUrl();
+        ApiRetrofit.getInstance().sendLocationMessage(mSessionId, locationData.getLat(), locationData.getLng(), locationData.getPoi(), imgUrl)
+                .subscribeOn(Schedulers.io())
+                .observeOn(AndroidSchedulers.mainThread())
+                .subscribe(messageSendResponse -> {
+                    if (messageSendResponse.getCode() == 200 && messageSendResponse.getResult() != null) {
+                        Message message = toMessage(messageSendResponse.getResult());
+                        mAdapter.addLastItem(message);
+                        rvMoveToBottom();
+                    }
+                }, this::loadError);
     }
 
     public void sendAudioFile(Uri audioPath, int duration) {
@@ -457,15 +496,7 @@ public class SessionAtPresenter extends BaseFragmentPresenter<ISessionAtView> {
     }
 
     public void sendRedPacketMsg() {
-        if (mConversationType == Conversation.ConversationType.PRIVATE) {
-            UserInfo userInfo = DBManager.getInstance().getUserInfo(mSessionId);
-            if (userInfo != null)
-                RedPacketUtil.startRedPacket(mContext, userInfo, RPSendPacketCallback);
-        } else {
-            List<GroupMember> groupMembers = DBManager.getInstance().getGroupMembers(mSessionId);
-            if (groupMembers != null)
-                RedPacketUtil.startRedPacket(mContext, mSessionId, groupMembers.size(), RPSendPacketCallback);
-        }
+        RedPacketUtil.showSendRedPacketDialog(mContext, mConversationType, mSessionId, this::loadMessage);
     }
 
     RPSendPacketCallback RPSendPacketCallback = new RPSendPacketCallback() {
@@ -528,56 +559,74 @@ public class SessionAtPresenter extends BaseFragmentPresenter<ISessionAtView> {
     }
 
 
-    //获取会话中，从指定消息之前、指定数量的最新消息实体
+    //获取会话中的历史消息（从本地 mock 后端拉取全部文字消息）
     public void getLocalHistoryMessage() {
-        //没有消息第一次调用应设置为:-1。
-        int messageId = -1;
-        if (mData.size() > 0) {
-            messageId = mData.get(0).getMessageId();
-        } else {
-            messageId = -1;
-        }
-
-        RongIMClient.getInstance().getHistoryMessages(mConversationType, mSessionId, messageId, mMessageCount, new RongIMClient.ResultCallback<List<Message>>() {
-            @Override
-            public void onSuccess(List<Message> messages) {
-                getView().getRefreshLayout().endRefreshing();
-                if (messages == null || messages.size() == 0)
-                    getRemoteHistoryMessages();
-                else
-                    saveHistoryMsg(messages);
-            }
-
-            @Override
-            public void onError(RongIMClient.ErrorCode errorCode) {
-                getView().getRefreshLayout().endRefreshing();
-                loadMessageError(errorCode);
-            }
-        });
+        ApiRetrofit.getInstance().getMessageHistory(mSessionId)
+                .subscribeOn(Schedulers.io())
+                .observeOn(AndroidSchedulers.mainThread())
+                .subscribe(messageHistoryResponse -> {
+                    getView().getRefreshLayout().endRefreshing();
+                    if (messageHistoryResponse.getCode() == 200) {
+                        List<MessageBean> beans = messageHistoryResponse.getResult();
+                        mData.clear();
+                        if (beans != null) {
+                            for (MessageBean bean : beans) {
+                                mData.add(toMessage(bean));
+                            }
+                        }
+                        if (mAdapter != null) {
+                            mAdapter.notifyDataSetChangedWrapper();
+                        }
+                        if (!mData.isEmpty()) {
+                            rvMoveToBottom();
+                        }
+                    }
+                }, throwable -> {
+                    getView().getRefreshLayout().endRefreshing();
+                    loadError(throwable);
+                });
     }
 
-    //单聊、群聊、讨论组、客服的历史消息从远端获取
-    public void getRemoteHistoryMessages() {
-        //消息中的 sentTime；第一次可传 0，获取最新 count 条。
-        long dateTime = 0;
-        if (mData.size() > 0) {
-            dateTime = mData.get(0).getSentTime();
-        } else {
-            dateTime = 0;
-        }
-
-        RongIMClient.getInstance().getRemoteHistoryMessages(mConversationType, mSessionId, dateTime, mMessageCount,
-                new RongIMClient.ResultCallback<List<Message>>() {
-                    @Override
-                    public void onSuccess(List<Message> messages) {
-                        saveHistoryMsg(messages);
+    // 轮询拉取新消息（替代融云的实时推送）
+    public void refreshNewMessages() {
+        ApiRetrofit.getInstance().getMessageHistory(mSessionId)
+                .subscribeOn(Schedulers.io())
+                .observeOn(AndroidSchedulers.mainThread())
+                .subscribe(messageHistoryResponse -> {
+                    if (messageHistoryResponse.getCode() != 200) {
+                        return;
                     }
-
-                    @Override
-                    public void onError(RongIMClient.ErrorCode errorCode) {
-                        loadMessageError(errorCode);
+                    List<MessageBean> beans = messageHistoryResponse.getResult();
+                    if (beans == null || beans.isEmpty()) {
+                        return;
                     }
-                });
+                    // 先按 messageId 给本地消息建索引，用于检测撤回等状态变化
+                    Map<Integer, Message> localById = new HashMap<>();
+                    for (Message msg : mData) {
+                        localById.put(msg.getMessageId(), msg);
+                    }
+                    boolean changed = false;
+                    for (MessageBean bean : beans) {
+                        Message existing = localById.get(bean.getId());
+                        if (existing == null) {
+                            // 新消息：追加
+                            mData.add(toMessage(bean));
+                            changed = true;
+                        } else if ((bean.isRecalled() || "recall".equals(bean.getType()))
+                                && !(existing.getContent() instanceof RecallNotificationMessage)) {
+                            // 已被对方撤回，但本地还显示为原消息：就地替换为撤回提示
+                            int idx = mData.indexOf(existing);
+                            if (idx >= 0) {
+                                mData.set(idx, toMessage(bean));
+                                changed = true;
+                            }
+                        }
+                    }
+                    if (changed && mAdapter != null) {
+                        mAdapter.notifyDataSetChangedWrapper();
+                        rvMoveToBottom();
+                    }
+                }, this::loadError);
     }
 
     private void saveHistoryMsg(List<Message> messages) {
@@ -609,9 +658,13 @@ public class SessionAtPresenter extends BaseFragmentPresenter<ISessionAtView> {
     }
 
     private void recallMessageAndInsertMessage(RecallNotificationMessage recallNotificationMessage, int position) {
-        RongIMClient.getInstance().insertMessage(mConversationType, mSessionId, UserCache.getId(), recallNotificationMessage);
-        mData.remove(position);
-        mData.add(Message.obtain(mSessionId, mConversationType, recallNotificationMessage));
+        // 融云已禁用，直接替换本地列表项即可（服务端已标记 recalled）
+        if (position >= 0 && position < mData.size()) {
+            mData.remove(position);
+        }
+        Message notice = Message.obtain(mSessionId, mConversationType, recallNotificationMessage);
+        notice.setSentTime(recallNotificationMessage.getRecallTime());
+        mData.add(notice);
         mAdapter.notifyDataSetChangedWrapper();
     }
 }
